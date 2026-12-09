@@ -1,6 +1,27 @@
 #!/usr/bin/env bash
 # Watch the CI of a pull request (GitHub) or merge request (GitLab) until it
 # fails or passes.
+#
+# Usage: watch-ci <pr-or-mr-number> [--repo <owner/name or group/project>]
+#                 [--remote <name>] [--forge github|gitlab]
+#
+# The forge follows from --forge, else from the URL of --remote (default
+# origin): a URL containing "gitlab" is GitLab, "github.com" is GitHub. On
+# GitHub it reads the PR's checks; on GitLab the MR's head pipeline and its
+# jobs.
+#
+# Waits up to 10 minutes for the first checks to appear, then polls. It stops
+# at the first failed or cancelled check. When nothing is pending any more it
+# waits 30 seconds and looks again, so workflows that start after others are
+# not missed. It prints one summary and exits:
+#
+#   0   GREEN      every check passed (or was skipped)
+#   1   FAILED     one or more checks failed or were cancelled, listed with links
+#   2   NO CHECKS  no checks appeared in time
+#   64  usage error
+#
+# Timings, in seconds: WATCH_CI_APPEAR_TIMEOUT (600), WATCH_CI_INTERVAL (20),
+# WATCH_CI_SETTLE (30). Needs only bash and an authenticated `gh` or `glab`.
 
 set -u
 
@@ -17,10 +38,14 @@ repo=
 remote=origin
 forge=
 while [ $# -gt 0 ]; do
+  if [ $# -lt 2 ]; then
+    echo "$usage" >&2
+    exit 64
+  fi
   case $1 in
-    --repo) repo=${2-}; shift ;;
-    --remote) remote=${2-}; shift ;;
-    --forge) forge=${2-}; shift ;;
+    --repo) repo=$2; shift ;;
+    --remote) remote=$2; shift ;;
+    --forge) forge=$2; shift ;;
     *) echo "$usage" >&2; exit 64 ;;
   esac
   shift
