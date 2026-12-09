@@ -4,7 +4,7 @@ TrafeX's general skills for Claude Code, as a plugin marketplace.
 
 | Plugin       | Skill                          | What it does                                                                                                                         |
 | ------------ | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `trafex`     | `trafex:implement`             | One way of working for every change to a repo: worktree, grilling, test-first build, three-axis code review and a PR.                |
+| `trafex`     | `trafex:implement`             | One way of working for every change to a repo: worktree, grilling, test-first build, three-axis code review, a PR and watching its CI. |
 | `trafex`     | `trafex:preview`               | Serves a worktree's whole app (Docker Compose services under one URL, or a command like `npm run dev`) on your tailnet over HTTPS, to test work in progress from your phone. |
 | `dependabot` | `dependabot:triage`            | Weekly triage of open Dependabot PRs across all your GitHub repos: risk tiers, then mass-merge or mass-ignore groups behind green CI. |
 
@@ -34,6 +34,8 @@ From GitHub, or for everyone who opens a project, in that project's `.claude/set
 An installed plugin is a copy in `~/.claude/plugins/cache/`. After a change here, bump `version` in `plugins/<plugin>/.claude-plugin/plugin.json`, then run `/plugin marketplace update trafex` and `/plugin update <plugin>@trafex`.
 
 While working on a skill, load it straight from disk instead: `claude --plugin-dir ~/Projects/skills/plugins/<plugin>`. A change shows up in the next session.
+
+This repo's own `.claude/settings.json` enables `trafex@trafex` from GitHub with `autoUpdate`, so sessions here get the published version; test local skill edits with `claude --plugin-dir`.
 
 ## Using `trafex:implement` in a repo
 
