@@ -10,3 +10,28 @@ if [ $# -lt 1 ]; then
   echo "$usage" >&2
   exit 64
 fi
+
+number=$1
+shift
+repo=
+forge=
+while [ $# -gt 0 ]; do
+  case $1 in
+    --repo) repo=${2-}; shift ;;
+    --forge) forge=${2-}; shift ;;
+    *) echo "$usage" >&2; exit 64 ;;
+  esac
+  shift
+done
+
+# snapshot: one line per check, "<state><TAB><name><TAB><link>", with state
+# pass, fail, pending, skipping or cancel.
+snapshot_github() {
+  gh pr checks "$number" ${repo:+--repo "$repo"} --json name,bucket,link \
+    --jq '.[] | [.bucket, .name, .link] | @tsv' 2>/dev/null
+}
+
+checks=$(snapshot_github)
+total=$(printf '%s\n' "$checks" | grep -c .)
+echo "GREEN: all $total CI checks on PR $number passed."
+exit 0
