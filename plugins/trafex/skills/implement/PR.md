@@ -40,7 +40,7 @@ Report the PR's URL; they read the title and body there.
 
 ## Watch CI
 
-Right after opening the PR (or marking it ready), start `<scripts>/watch-ci <n> --remote <remote>` as a background command that notifies you when it exits (`<n>` is the PR's number; `<scripts>` is `../../scripts`, relative to this skill's base directory; call it by its absolute path, from the worktree or checkout that has `<remote>`). Give it a timeout of two hours. Do not poll it yourself and do not wait for it: hand back to the developer while it runs.
+Right after opening the PR, or marking it ready, start `<scripts>/watch-ci <n> --remote <remote>`. `<n>` is the PR's number. `<scripts>` is `../../scripts`, relative to this skill's base directory; call the script by its absolute path, from the worktree or checkout that has `<remote>`. Run it as a background command that notifies you when it exits, with a timeout of two hours. Do not poll it yourself and do not wait for it: hand back to the developer while it runs.
 
 When it exits, tell the developer straight away what it printed:
 
