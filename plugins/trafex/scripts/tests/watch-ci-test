@@ -126,4 +126,10 @@ no checks reported on the 'feature' branch"
 run 12 --forge github
 check "GitHub: no checks appear before the timeout" 2 "NO CHECKS: PR 12 has no CI checks after 0 seconds."
 
+new_case
+respond glab-mr 1 '{"iid":7,"head_pipeline":{"id":900,"status":"success","web_url":"https://gl/p/900"}}'
+respond glab-ci 1 '{"id":900,"status":"success","jobs":[{"id":1,"name":"lint","status":"success","allow_failure":false,"web_url":"https://gl/j/1"},{"id":2,"name":"test","status":"success","allow_failure":false,"web_url":"https://gl/j/2"}]}'
+run 7 --forge gitlab
+check "GitLab: the head pipeline passed" 0 "GREEN: all 2 CI checks on PR 7 passed."
+
 [ "$failures" -eq 0 ]
