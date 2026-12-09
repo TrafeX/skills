@@ -132,4 +132,13 @@ respond glab-ci 1 '{"id":900,"status":"success","jobs":[{"id":1,"name":"lint","s
 run 7 --forge gitlab
 check "GitLab: the head pipeline passed" 0 "GREEN: all 2 CI checks on PR 7 passed."
 
+new_case
+respond glab-mr 1 '{"iid":7,"head_pipeline":{"id":901,"status":"running","web_url":"https://gl/p/901"}}'
+respond glab-mr 2 '{"iid":7,"head_pipeline":{"id":901,"status":"failed","web_url":"https://gl/p/901"}}'
+respond glab-ci 1 '{"id":901,"status":"failed","jobs":[{"id":1,"name":"lint","status":"success","allow_failure":false,"web_url":"https://gl/j/1"},{"id":2,"name":"test","status":"failed","allow_failure":false,"web_url":"https://gl/j/2"},{"id":3,"name":"flaky","status":"failed","allow_failure":true,"web_url":"https://gl/j/3"},{"id":4,"name":"deploy","status":"canceled","allow_failure":false,"web_url":"https://gl/j/4"}]}'
+run 7 --forge gitlab
+check "GitLab: failed and cancelled jobs are listed" 1 "FAILED: CI on PR 7 has failing checks:
+- test (fail): https://gl/j/2
+- deploy (cancel): https://gl/j/4"
+
 [ "$failures" -eq 0 ]
