@@ -14,11 +14,13 @@
 # Waits up to 10 minutes for the first checks to appear, then polls. It stops
 # at the first failed or cancelled check. When nothing is pending any more it
 # waits 30 seconds and looks again, so workflows that start after others are
-# not missed. It prints one summary and exits:
+# not missed. A failing gh or glab call is retried at the poll interval. It
+# prints one summary and exits:
 #
 #   0   GREEN      every check passed (or was skipped)
 #   1   FAILED     one or more checks failed or were cancelled, listed with links
 #   2   NO CHECKS  no checks appeared in time
+#   3   ERROR      gh or glab failed 3 times in a row; its last error follows
 #   64  usage error
 #
 # Timings, in seconds: WATCH_CI_APPEAR_TIMEOUT (600), WATCH_CI_INTERVAL (20),
@@ -104,11 +106,19 @@ if [ -z "$repo" ] && [ -n "$url_host" ] && [ -n "$url_path" ]; then
   esac
 fi
 
+err_file=$(mktemp)
+trap 'rm -f "$err_file"' EXIT
+
 # snapshot: one line per check, "<state><TAB><name><TAB><link>", with state
-# pass, fail, pending, skipping or cancel.
+# pass, fail, pending, skipping or cancel; nothing while there are no checks
+# yet. Returns non-zero when the CLI failed, with its stderr in $err_file.
 snapshot_github() {
+  local rc
   gh pr checks "$number" ${repo:+--repo "$repo"} --json name,bucket,link \
-    --jq '.[] | [.bucket, .name, .link] | @tsv' 2>/dev/null
+    --jq '.[] | [.bucket, .name, .link] | @tsv' 2>"$err_file"
+  rc=$?
+  # Exit 8 means checks are pending.
+  [ "$rc" -eq 0 ] || [ "$rc" -eq 8 ] || grep -q 'no checks reported' "$err_file"
 }
 
 # The check state of a GitLab job or pipeline status.
@@ -125,7 +135,7 @@ gitlab_state() {
 snapshot_gitlab() {
   local pipeline id status url jobs job_status allow_failure name link state blamed=
   pipeline=$(glab mr view "$number" ${repo:+-R "$repo"} -F json \
-    --jq '.head_pipeline // empty | [.id, .status, .web_url] | @tsv' 2>/dev/null) || return 0
+    --jq '.head_pipeline // empty | [.id, .status, .web_url] | @tsv' 2>"$err_file") || return 1
   [ -n "$pipeline" ] || return 0
   IFS=$'\t' read -r id status url <<< "$pipeline"
   case $status in
@@ -133,7 +143,7 @@ snapshot_gitlab() {
     *) printf 'pending\tpipeline %s\t%s\n' "$id" "$url"; return 0 ;;
   esac
   jobs=$(glab ci get -p "$id" ${repo:+-R "$repo"} -F json \
-    --jq '.jobs[] | [.status, .allow_failure, .name, .web_url] | @tsv' 2>/dev/null)
+    --jq '.jobs[] | [.status, .allow_failure, .name, .web_url] | @tsv' 2>"$err_file") || return 1
   while IFS=$'\t' read -r job_status allow_failure name link; do
     [ -n "$job_status" ] || continue
     state=pass
@@ -166,6 +176,8 @@ appear_timeout=${WATCH_CI_APPEAR_TIMEOUT:-600}
 interval=${WATCH_CI_INTERVAL:-20}
 settle=${WATCH_CI_SETTLE:-30}
 settled=0
+cli_failures=0
+max_cli_failures=3
 
 if [ $((appear_timeout % 60)) -eq 0 ] && [ "$appear_timeout" -gt 0 ]; then
   appear_timeout_text="$((appear_timeout / 60)) minutes"
@@ -175,7 +187,19 @@ fi
 deadline=$((SECONDS + appear_timeout))
 
 while :; do
-  checks=$(snapshot)
+  if checks=$(snapshot); then
+    cli_failures=0
+  else
+    cli_failures=$((cli_failures + 1))
+    if [ "$cli_failures" -ge "$max_cli_failures" ]; then
+      [ "$forge" = github ] && cli=gh || cli=glab
+      echo "ERROR: cannot read the CI of PR $number; $cli failed $cli_failures times in a row:"
+      cat "$err_file"
+      exit 3
+    fi
+    sleep "$interval"
+    continue
+  fi
   total=0 pending=0 failed=
   while IFS=$'\t' read -r state name link; do
     [ -n "$state" ] || continue

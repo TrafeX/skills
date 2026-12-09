@@ -127,6 +127,27 @@ run 12 --forge github
 check "GitHub: no checks appear before the timeout" 2 "NO CHECKS: PR 12 has no CI checks after 0 seconds."
 
 new_case
+respond gh-checks 1 "!exit 1
+HTTP 401: Bad credentials (https://api.github.com/graphql)"
+run 12 --forge github
+check "GitHub: a CLI that keeps failing is an error, not 'no checks'" 3 "ERROR: cannot read the CI of PR 12; gh failed 3 times in a row:
+HTTP 401: Bad credentials (https://api.github.com/graphql)"
+
+new_case
+respond gh-checks 1 "!exit 1
+HTTP 502: Bad Gateway"
+respond gh-checks 2 '[{"name":"lint","bucket":"pass","link":"https://gh/run/1"}]'
+run 12 --forge github
+check "GitHub: a CLI failure is retried" 0 "GREEN: all 1 CI checks on PR 12 passed."
+
+new_case
+respond glab-mr 1 "!exit 1
+ERROR: 404 Project Not Found"
+run 7 --forge gitlab
+check "GitLab: a CLI that keeps failing is an error, not 'no checks'" 3 "ERROR: cannot read the CI of PR 7; glab failed 3 times in a row:
+ERROR: 404 Project Not Found"
+
+new_case
 respond glab-mr 1 '{"iid":7,"head_pipeline":{"id":900,"status":"success","web_url":"https://gl/p/900"}}'
 respond glab-ci 1 '{"id":900,"status":"success","jobs":[{"id":1,"name":"lint","status":"success","allow_failure":false,"web_url":"https://gl/j/1"},{"id":2,"name":"test","status":"success","allow_failure":false,"web_url":"https://gl/j/2"}]}'
 run 7 --forge gitlab
