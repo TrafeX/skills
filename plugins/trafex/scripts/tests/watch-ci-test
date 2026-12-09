@@ -120,4 +120,10 @@ run 12 --forge github
 check "GitHub: a check that starts after the rest passed is still caught" 1 "FAILED: CI on PR 12 has failing checks:
 - e2e (fail): https://gh/run/5"
 
+new_case
+respond gh-checks 1 "!exit 1
+no checks reported on the 'feature' branch"
+run 12 --forge github
+check "GitHub: no checks appear before the timeout" 2 "NO CHECKS: PR 12 has no CI checks after 0 seconds."
+
 [ "$failures" -eq 0 ]
