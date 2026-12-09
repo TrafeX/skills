@@ -31,9 +31,17 @@ snapshot_github() {
     --jq '.[] | [.bucket, .name, .link] | @tsv' 2>/dev/null
 }
 
+appear_timeout=${WATCH_CI_APPEAR_TIMEOUT:-600}
 interval=${WATCH_CI_INTERVAL:-20}
 settle=${WATCH_CI_SETTLE:-30}
 settled=0
+
+if [ $((appear_timeout % 60)) -eq 0 ] && [ "$appear_timeout" -gt 0 ]; then
+  waited="$((appear_timeout / 60)) minutes"
+else
+  waited="$appear_timeout seconds"
+fi
+deadline=$((SECONDS + appear_timeout))
 
 while :; do
   checks=$(snapshot_github)
@@ -47,6 +55,14 @@ while :; do
     esac
   done <<< "$checks"
 
+  if [ "$total" -eq 0 ]; then
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      echo "NO CHECKS: PR $number has no CI checks after $waited."
+      exit 2
+    fi
+    sleep "$interval"
+    continue
+  fi
   if [ -n "$failed" ]; then
     echo "FAILED: CI on PR $number has failing checks:"
     printf '%s' "$failed"
