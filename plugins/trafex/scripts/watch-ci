@@ -32,6 +32,8 @@ snapshot_github() {
 }
 
 interval=${WATCH_CI_INTERVAL:-20}
+settle=${WATCH_CI_SETTLE:-30}
+settled=0
 
 while :; do
   checks=$(snapshot_github)
@@ -51,7 +53,15 @@ while :; do
     exit 1
   fi
   if [ "$pending" -gt 0 ]; then
+    settled=0
     sleep "$interval"
+    continue
+  fi
+  # Nothing pending: wait and look once more, so workflows that start after
+  # the others are not missed.
+  if [ "$settled" -eq 0 ]; then
+    settled=1
+    sleep "$settle"
     continue
   fi
   echo "GREEN: all $total CI checks on PR $number passed."
