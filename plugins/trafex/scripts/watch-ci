@@ -7,8 +7,9 @@
 #
 # The forge follows from --forge, else from the host in the URL of --remote
 # (default origin): github.com is GitHub, a host containing "gitlab" is
-# GitLab; for any other host pass --forge. On GitHub it reads the PR's checks;
-# on GitLab the MR's head pipeline and its jobs.
+# GitLab; for any other host pass --forge. Without --repo the repo is the one
+# that URL points at. On GitHub it reads the PR's checks; on GitLab the MR's
+# head pipeline and its jobs.
 #
 # Waits up to 10 minutes for the first checks to appear, then polls. It stops
 # at the first failed or cancelled check. When nothing is pending any more it
@@ -74,8 +75,8 @@ parse_remote_url() {
   url_path=${url_path%.git}
 }
 
+parse_remote_url "$(git remote get-url "$remote" 2>/dev/null)"
 if [ -z "$forge" ]; then
-  parse_remote_url "$(git remote get-url "$remote" 2>/dev/null)"
   case $url_host in
     github.com) forge=github ;;
     *gitlab*) forge=gitlab ;;
@@ -84,7 +85,7 @@ fi
 case $forge in
   github|gitlab) ;;
   *)
-    if [ -n "${url_host:-}" ]; then
+    if [ -n "$url_host" ]; then
       echo "watch-ci: cannot tell the forge from host '$url_host' of remote '$remote'; pass --forge github|gitlab" >&2
     else
       echo "watch-ci: cannot tell the forge from remote '$remote'; pass --forge github|gitlab" >&2
@@ -93,6 +94,15 @@ case $forge in
     exit 64
     ;;
 esac
+
+# Without --repo, the repo is the one the remote's URL points at, so the CLI
+# does not fall back to another remote of the checkout.
+if [ -z "$repo" ] && [ -n "$url_host" ] && [ -n "$url_path" ]; then
+  case $forge in
+    github) repo=$url_host/$url_path ;;
+    gitlab) repo=https://$url_host/$url_path ;;
+  esac
+fi
 
 # snapshot: one line per check, "<state><TAB><name><TAB><link>", with state
 # pass, fail, pending, skipping or cancel.
