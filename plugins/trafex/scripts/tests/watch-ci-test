@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Tests for ../watch-ci. Fake `gh` and `glab` executables go first on PATH;
+# each replays scripted responses per scenario and logs its arguments.
+# Needs bash and jq (the fakes apply --jq with it). Prints one line per case
+# and exits non-zero when any case fails.
+
+set -u
+
+here=$(cd "$(dirname "$0")" && pwd)
+script=$here/../watch-ci
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+export WATCH_CI_APPEAR_TIMEOUT=0 WATCH_CI_INTERVAL=0 WATCH_CI_SETTLE=0
+
+# The fake CLI. Responses for a command live in $FAKE_DIR/<key>.<n>, where
+# <key> is gh-checks, glab-mr or glab-ci and <n> counts that command's calls
+# from 1; the highest-numbered file repeats once the sequence runs out. A
+# response whose first line is "!exit <code>" prints the rest to stderr and
+# exits with that code. Every call is appended to $FAKE_DIR/calls.
+mkdir -p "$work/bin"
+cat > "$work/bin/fake" <<'FAKE'
+#!/usr/bin/env bash
+tool=$(basename "$0")
+echo "$tool $*" >> "$FAKE_DIR/calls"
+case "$tool $1 $2" in
+  "gh pr checks") key=gh-checks ;;
+  "glab mr view") key=glab-mr ;;
+  "glab ci get") key=glab-ci ;;
+  *) echo "fake $tool: unexpected call: $*" >&2; exit 99 ;;
+esac
+count_file=$FAKE_DIR/$key.count
+n=$(( $(cat "$count_file" 2>/dev/null || echo 0) + 1 ))
+echo "$n" > "$count_file"
+file=$FAKE_DIR/$key.$n
+if [ ! -e "$file" ]; then
+  file=$(ls "$FAKE_DIR/$key".[0-9]* | sort -t. -k2 -n | tail -n1)
+fi
+first=$(head -n1 "$file")
+if [[ $first == '!exit '* ]]; then
+  tail -n +2 "$file" >&2
+  exit "${first#!exit }"
+fi
+jq_expr=
+while [ $# -gt 0 ]; do
+  [ "$1" = --jq ] && { jq_expr=$2; shift; }
+  shift
+done
+if [ -n "$jq_expr" ]; then jq -r "$jq_expr" "$file"; else cat "$file"; fi
+FAKE
+chmod +x "$work/bin/fake"
+ln -s fake "$work/bin/gh"
+ln -s fake "$work/bin/glab"
+export PATH=$work/bin:$PATH
+
+failures=0
+case_no=0
+
+# new_case: a fresh scenario directory, exported as FAKE_DIR.
+new_case() {
+  case_no=$((case_no + 1))
+  export FAKE_DIR=$work/case$case_no
+  mkdir -p "$FAKE_DIR"
+}
+
+# respond <key> <n> <content>
+respond() {
+  printf '%s\n' "$3" > "$FAKE_DIR/$1.$2"
+}
+
+# run <args...>: runs watch-ci, sets $out and $code.
+run() {
+  out=$("$script" "$@" 2>&1)
+  code=$?
+}
+
+# check <name> <expected code> <expected output>
+check() {
+  if [ "$code" = "$2" ] && [ "$out" = "$3" ]; then
+    echo "ok   $1"
+  else
+    echo "FAIL $1"
+    echo "     expected exit $2, output:"; printf '%s\n' "$3" | sed 's/^/       /'
+    echo "     got exit $code, output:"; printf '%s\n' "$out" | sed 's/^/       /'
+    failures=$((failures + 1))
+  fi
+}
+
+# --- cases ---
+
+new_case
+run
+check "usage error without a number" 64 \
+  "usage: watch-ci <pr-or-mr-number> [--repo <owner/name or group/project>] [--remote <name>] [--forge github|gitlab]"
+
+[ "$failures" -eq 0 ]
