@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Watch the CI of a pull request (GitHub) or merge request (GitLab) until it
+# fails or passes.
+
+set -u
+
+usage="usage: watch-ci <pr-or-mr-number> [--repo <owner/name or group/project>] [--remote <name>] [--forge github|gitlab]"
+
+if [ $# -lt 1 ]; then
+  echo "$usage" >&2
+  exit 64
+fi
