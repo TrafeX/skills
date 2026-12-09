@@ -199,6 +199,19 @@ run 7 --forge gitlab
 check "GitLab: a merged-results pipeline of an older commit does not count" 2 "NO CHECKS: PR 7 has no CI checks after 0 seconds."
 
 new_case
+respond glab-mr 1 '{"iid":7,"sha":"abc","head_pipeline":{"id":903,"status":"manual","web_url":"https://gl/p/903","sha":"abc","ref":"feature","project_id":5}}'
+respond glab-ci 1 '{"id":903,"status":"manual","jobs":[{"id":1,"name":"lint","status":"success","allow_failure":false,"web_url":"https://gl/j/1"},{"id":2,"name":"deploy","status":"manual","allow_failure":false,"web_url":"https://gl/j/2"}]}'
+run 7 --forge gitlab
+check "GitLab: a pipeline blocked on a manual job is waiting, not green" 4 "WAITING: CI on PR 7 waits on manual jobs:
+- deploy: https://gl/j/2"
+
+new_case
+respond glab-mr 1 '{"iid":7,"sha":"abc","head_pipeline":{"id":903,"status":"skipped","web_url":"https://gl/p/903","sha":"abc","ref":"feature","project_id":5}}'
+respond glab-ci 1 '{"id":903,"status":"skipped","jobs":[{"id":1,"name":"lint","status":"skipped","allow_failure":false,"web_url":"https://gl/j/1"}]}'
+run 7 --forge gitlab
+check "GitLab: a skipped pipeline is green" 0 "GREEN: all 1 CI checks on PR 7 passed."
+
+new_case
 respond glab-mr 1 '{"iid":7,"head_pipeline":null}'
 run 7 --forge gitlab
 check "GitLab: no pipeline appears before the timeout" 2 "NO CHECKS: PR 7 has no CI checks after 0 seconds."

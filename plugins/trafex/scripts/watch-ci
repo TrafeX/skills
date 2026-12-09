@@ -21,7 +21,8 @@
 #   1   FAILED     one or more checks failed or were cancelled, listed with links
 #   2   NO CHECKS  no checks appeared in time
 #   3   ERROR      gh or glab failed 3 times in a row; its last error follows
-#   4   WAITING    checks still pending at the overall time limit, listed with links
+#   4   WAITING    checks still pending at the overall time limit, or a GitLab
+#                  pipeline blocked on a manual job; listed with links
 #   64  usage error
 #
 # Timings, in seconds: WATCH_CI_APPEAR_TIMEOUT (600), WATCH_CI_TIMEOUT (5400,
@@ -112,7 +113,7 @@ err_file=$(mktemp)
 trap 'rm -f "$err_file"' EXIT
 
 # snapshot: one line per check, "<state><TAB><name><TAB><link>", with state
-# pass, fail, pending, skipping or cancel; nothing while there are no checks
+# pass, fail, pending, skipping, cancel or (GitLab) manual; nothing while there are no checks
 # yet. Returns non-zero when the CLI failed, with its stderr in $err_file.
 snapshot_github() {
   local rc
@@ -143,7 +144,7 @@ esac
 # pipeline for its head commit yet.
 snapshot_gitlab() {
   local mr mr_sha id status url pipeline_sha ref project_id commit
-  local jobs job_status allow_failure name link state blamed=
+  local jobs job_status allow_failure name link state listed=
   mr=$(glab mr view "$number" ${repo:+-R "$repo"} -F json \
     --jq '[.sha] + (.head_pipeline // empty | [.id, .status, .web_url, .sha, .ref, .project_id]) | @tsv' \
     2>"$err_file") || return 1
@@ -170,21 +171,23 @@ snapshot_gitlab() {
   while IFS=$'\t' read -r job_status allow_failure name link; do
     [ -n "$job_status" ] || continue
     state=pass
-    [ "$allow_failure" = true ] || state=$(gitlab_state "$job_status")
-    case $status in
-      failed|canceled)
-        [ "$state" != pass ] || continue
-        blamed=1
-        ;;
+    case $job_status in
+      failed|canceled) [ "$allow_failure" = true ] || state=$(gitlab_state "$job_status") ;;
+      manual) [ "$status" = manual ] && state=manual ;;
     esac
+    # A passed pipeline lists every job; any other only the jobs that decide.
+    case $status in
+      success|skipped) ;;
+      *) [ "$state" != pass ] || continue ;;
+    esac
+    listed=1
     printf '%s\t%s\t%s\n' "$state" "$name" "$link"
   done <<< "$jobs"
-  # A failed pipeline without a job to blame, e.g. an invalid .gitlab-ci.yml:
-  # report the pipeline.
+  # Without a job to blame, e.g. an invalid .gitlab-ci.yml, report the pipeline.
+  [ -n "$listed" ] && return 0
   case $status in
-    failed|canceled)
-      [ -n "$blamed" ] || printf '%s\tpipeline %s\t%s\n' "$(gitlab_state "$status")" "$id" "$url"
-      ;;
+    failed|canceled) printf '%s\tpipeline %s\t%s\n' "$(gitlab_state "$status")" "$id" "$url" ;;
+    manual) printf 'manual\tpipeline %s\t%s\n' "$id" "$url" ;;
   esac
 }
 
@@ -229,13 +232,14 @@ while :; do
     sleep "$interval"
     continue
   fi
-  total=0 pending= failed=
+  total=0 pending= failed= manual=
   while IFS=$'\t' read -r state name link; do
     [ -n "$state" ] || continue
     total=$((total + 1))
     case $state in
       fail|cancel) failed+="- $name ($state): $link"$'\n' ;;
       pending) pending+="- $name: $link"$'\n' ;;
+      manual) manual+="- $name: $link"$'\n' ;;
     esac
   done <<< "$checks"
 
@@ -267,6 +271,12 @@ while :; do
     settled=0
     sleep "$interval"
     continue
+  fi
+  # A GitLab pipeline blocked on a manual job waits for a person.
+  if [ -n "$manual" ]; then
+    echo "WAITING: CI on PR $number waits on manual jobs:"
+    printf '%s' "$manual"
+    exit 4
   fi
   # Nothing pending: wait and look once more, so workflows that start after
   # the others are not missed.
