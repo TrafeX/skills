@@ -14,15 +14,33 @@ fi
 number=$1
 shift
 repo=
+remote=origin
 forge=
 while [ $# -gt 0 ]; do
   case $1 in
     --repo) repo=${2-}; shift ;;
+    --remote) remote=${2-}; shift ;;
     --forge) forge=${2-}; shift ;;
     *) echo "$usage" >&2; exit 64 ;;
   esac
   shift
 done
+
+if [ -z "$forge" ]; then
+  url=$(git remote get-url "$remote" 2>/dev/null)
+  case $url in
+    *gitlab*) forge=gitlab ;;
+    *github.com*) forge=github ;;
+  esac
+fi
+case $forge in
+  github|gitlab) ;;
+  *)
+    echo "watch-ci: cannot tell the forge from remote '$remote'; pass --forge github|gitlab" >&2
+    echo "$usage" >&2
+    exit 64
+    ;;
+esac
 
 # snapshot: one line per check, "<state><TAB><name><TAB><link>", with state
 # pass, fail, pending, skipping or cancel.
