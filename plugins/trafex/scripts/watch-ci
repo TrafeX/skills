@@ -31,6 +31,29 @@ snapshot_github() {
     --jq '.[] | [.bucket, .name, .link] | @tsv' 2>/dev/null
 }
 
+# The head pipeline of the merge request: pending while it runs, else one line
+# per job.
+snapshot_gitlab() {
+  local pipeline id status url
+  pipeline=$(glab mr view "$number" ${repo:+-R "$repo"} -F json \
+    --jq '.head_pipeline // empty | [.id, .status, .web_url] | @tsv' 2>/dev/null) || return 0
+  [ -n "$pipeline" ] || return 0
+  IFS=$'\t' read -r id status url <<< "$pipeline"
+  case $status in
+    success|manual|skipped)
+      glab ci get -p "$id" ${repo:+-R "$repo"} -F json \
+        --jq '.jobs[] | ["pass", .name, .web_url] | @tsv' 2>/dev/null
+      ;;
+  esac
+}
+
+snapshot() {
+  case $forge in
+    github) snapshot_github ;;
+    gitlab) snapshot_gitlab ;;
+  esac
+}
+
 appear_timeout=${WATCH_CI_APPEAR_TIMEOUT:-600}
 interval=${WATCH_CI_INTERVAL:-20}
 settle=${WATCH_CI_SETTLE:-30}
@@ -44,7 +67,7 @@ fi
 deadline=$((SECONDS + appear_timeout))
 
 while :; do
-  checks=$(snapshot_github)
+  checks=$(snapshot)
   total=0 pending=0 failed=
   while IFS=$'\t' read -r state name link; do
     [ -n "$state" ] || continue
