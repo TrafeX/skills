@@ -9,7 +9,7 @@
 # (default origin): github.com is GitHub, a host containing "gitlab" is
 # GitLab; for any other host pass --forge. Without --repo the repo is the one
 # that URL points at. On GitHub it reads the PR's checks; on GitLab the MR's
-# head pipeline and its jobs.
+# head pipeline and its jobs, once that pipeline tests the MR's latest commit.
 #
 # Waits up to 10 minutes for the first checks to appear, then polls. It stops
 # at the first failed or cancelled check. When nothing is pending any more it
@@ -132,14 +132,35 @@ gitlab_state() {
   esac
 }
 
+# The GitLab host for `glab api`, when --repo or the remote names one.
+gitlab_host=
+case $repo in
+  *://*) parse_remote_url "$repo"; gitlab_host=$url_host ;;
+esac
+
 # The head pipeline of the merge request: pending while it runs, else one line
-# per job, or only the failing jobs when it failed.
+# per job, or only the failing jobs when it failed. Nothing while the MR has no
+# pipeline for its head commit yet.
 snapshot_gitlab() {
-  local pipeline id status url jobs job_status allow_failure name link state blamed=
-  pipeline=$(glab mr view "$number" ${repo:+-R "$repo"} -F json \
-    --jq '.head_pipeline // empty | [.id, .status, .web_url] | @tsv' 2>"$err_file") || return 1
-  [ -n "$pipeline" ] || return 0
-  IFS=$'\t' read -r id status url <<< "$pipeline"
+  local mr mr_sha id status url pipeline_sha ref project_id commit
+  local jobs job_status allow_failure name link state blamed=
+  mr=$(glab mr view "$number" ${repo:+-R "$repo"} -F json \
+    --jq '[.sha] + (.head_pipeline // empty | [.id, .status, .web_url, .sha, .ref, .project_id]) | @tsv' \
+    2>"$err_file") || return 1
+  IFS=$'\t' read -r mr_sha id status url pipeline_sha ref project_id <<< "$mr"
+  [ -n "$id" ] || return 0
+  if [ "$pipeline_sha" != "$mr_sha" ]; then
+    case $ref in
+      refs/merge-requests/*/merge|refs/merge-requests/*/train)
+        # A merged-results or merge-train pipeline runs on a merge commit,
+        # one of whose parents is the head commit it tests.
+        commit=$(glab api ${gitlab_host:+--hostname "$gitlab_host"} \
+          "projects/$project_id/repository/commits/$pipeline_sha" 2>"$err_file") || return 1
+        [[ $commit =~ \"parent_ids\":\[[^]]*\"$mr_sha\" ]] || return 0
+        ;;
+      *) return 0 ;;
+    esac
+  fi
   case $status in
     success|manual|skipped|failed|canceled) ;;
     *) printf 'pending\tpipeline %s\t%s\n' "$id" "$url"; return 0 ;;

@@ -14,7 +14,7 @@ trap 'rm -rf "$work"' EXIT
 export WATCH_CI_APPEAR_TIMEOUT=0 WATCH_CI_INTERVAL=0 WATCH_CI_SETTLE=0
 
 # The fake CLI. Responses for a command live in $FAKE_DIR/<key>.<n>, where
-# <key> is gh-checks, glab-mr or glab-ci and <n> counts that command's calls
+# <key> is gh-checks, glab-mr, glab-ci or glab-api and <n> counts that command's calls
 # from 1; the highest-numbered file repeats once the sequence runs out. A
 # response whose first line is "!exit <code>" prints the rest to stderr and
 # exits with that code. Every call is appended to $FAKE_DIR/calls.
@@ -27,6 +27,7 @@ case "$tool $1 $2" in
   "gh pr checks") key=gh-checks ;;
   "glab mr view") key=glab-mr ;;
   "glab ci get") key=glab-ci ;;
+  "glab api "*) key=glab-api ;;
   *) echo "fake $tool: unexpected call: $*" >&2; exit 99 ;;
 esac
 count_file=$FAKE_DIR/$key.count
@@ -162,19 +163,40 @@ check "GitLab: a CLI that keeps failing is an error, not 'no checks'" 3 "ERROR: 
 ERROR: 404 Project Not Found"
 
 new_case
-respond glab-mr 1 '{"iid":7,"head_pipeline":{"id":900,"status":"success","web_url":"https://gl/p/900"}}'
+respond glab-mr 1 '{"iid":7,"sha":"abc","head_pipeline":{"id":900,"status":"success","web_url":"https://gl/p/900","sha":"abc","ref":"feature","project_id":5}}'
 respond glab-ci 1 '{"id":900,"status":"success","jobs":[{"id":1,"name":"lint","status":"success","allow_failure":false,"web_url":"https://gl/j/1"},{"id":2,"name":"test","status":"success","allow_failure":false,"web_url":"https://gl/j/2"}]}'
 run 7 --forge gitlab
 check "GitLab: the head pipeline passed" 0 "GREEN: all 2 CI checks on PR 7 passed."
 
 new_case
-respond glab-mr 1 '{"iid":7,"head_pipeline":{"id":901,"status":"running","web_url":"https://gl/p/901"}}'
-respond glab-mr 2 '{"iid":7,"head_pipeline":{"id":901,"status":"failed","web_url":"https://gl/p/901"}}'
+respond glab-mr 1 '{"iid":7,"sha":"abc","head_pipeline":{"id":901,"status":"running","web_url":"https://gl/p/901","sha":"abc","ref":"feature","project_id":5}}'
+respond glab-mr 2 '{"iid":7,"sha":"abc","head_pipeline":{"id":901,"status":"failed","web_url":"https://gl/p/901","sha":"abc","ref":"feature","project_id":5}}'
 respond glab-ci 1 '{"id":901,"status":"failed","jobs":[{"id":1,"name":"lint","status":"success","allow_failure":false,"web_url":"https://gl/j/1"},{"id":2,"name":"test","status":"failed","allow_failure":false,"web_url":"https://gl/j/2"},{"id":3,"name":"flaky","status":"failed","allow_failure":true,"web_url":"https://gl/j/3"},{"id":4,"name":"deploy","status":"canceled","allow_failure":false,"web_url":"https://gl/j/4"}]}'
 run 7 --forge gitlab
 check "GitLab: failed and cancelled jobs are listed" 1 "FAILED: CI on PR 7 has failing checks:
 - test (fail): https://gl/j/2
 - deploy (cancel): https://gl/j/4"
+
+new_case
+respond glab-mr 1 '{"iid":7,"sha":"new","head_pipeline":{"id":899,"status":"success","web_url":"https://gl/p/899","sha":"old","ref":"feature","project_id":5}}'
+run 7 --forge gitlab
+check "GitLab: the head pipeline of an older commit does not count" 2 "NO CHECKS: PR 7 has no CI checks after 0 seconds."
+
+new_case
+respond glab-mr 1 '{"iid":7,"sha":"head","head_pipeline":{"id":902,"status":"success","web_url":"https://gl/p/902","sha":"merge","ref":"refs/merge-requests/7/merge","project_id":5}}'
+respond glab-api 1 '{"id":"merge","parent_ids":["target","head"]}'
+respond glab-ci 1 '{"id":902,"status":"success","jobs":[{"id":1,"name":"lint","status":"success","allow_failure":false,"web_url":"https://gl/j/1"}]}'
+run 7 --forge gitlab --repo https://gitlab.example.com/group/project
+out="$out
+$(grep 'glab api' "$FAKE_DIR/calls" | sort -u)"
+check "GitLab: a merged-results pipeline of the head commit counts" 0 "GREEN: all 1 CI checks on PR 7 passed.
+glab api --hostname gitlab.example.com projects/5/repository/commits/merge"
+
+new_case
+respond glab-mr 1 '{"iid":7,"sha":"head","head_pipeline":{"id":902,"status":"success","web_url":"https://gl/p/902","sha":"merge","ref":"refs/merge-requests/7/merge","project_id":5}}'
+respond glab-api 1 '{"id":"merge","parent_ids":["target","older"]}'
+run 7 --forge gitlab
+check "GitLab: a merged-results pipeline of an older commit does not count" 2 "NO CHECKS: PR 7 has no CI checks after 0 seconds."
 
 new_case
 respond glab-mr 1 '{"iid":7,"head_pipeline":null}'
