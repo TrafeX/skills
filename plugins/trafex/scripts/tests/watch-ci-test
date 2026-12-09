@@ -112,4 +112,12 @@ respond gh-checks 3 '[{"name":"lint","bucket":"pass","link":"https://gh/run/1"},
 run 12 --forge github
 check "GitHub: pending checks are watched until they pass" 0 "GREEN: all 2 CI checks on PR 12 passed."
 
+new_case
+respond gh-checks 1 '[{"name":"lint","bucket":"pass","link":"https://gh/run/1"}]'
+respond gh-checks 2 '[{"name":"lint","bucket":"pass","link":"https://gh/run/1"},{"name":"e2e","bucket":"pending","link":"https://gh/run/5"}]'
+respond gh-checks 3 '[{"name":"lint","bucket":"pass","link":"https://gh/run/1"},{"name":"e2e","bucket":"fail","link":"https://gh/run/5"}]'
+run 12 --forge github
+check "GitHub: a check that starts after the rest passed is still caught" 1 "FAILED: CI on PR 12 has failing checks:
+- e2e (fail): https://gh/run/5"
+
 [ "$failures" -eq 0 ]
