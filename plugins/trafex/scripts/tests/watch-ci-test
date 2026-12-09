@@ -146,4 +146,20 @@ respond glab-mr 1 '{"iid":7,"head_pipeline":null}'
 run 7 --forge gitlab
 check "GitLab: no pipeline appears before the timeout" 2 "NO CHECKS: PR 7 has no CI checks after 0 seconds."
 
+new_case
+git init -q "$FAKE_DIR/repo"
+git -C "$FAKE_DIR/repo" remote add origin git@gitlab.example.com:group/project.git
+git -C "$FAKE_DIR/repo" remote add upstream https://github.com/owner/name.git
+respond glab-mr 1 '{"iid":7,"head_pipeline":null}'
+respond gh-checks 1 '[{"name":"lint","bucket":"pass","link":"https://gh/run/1"}]'
+(cd "$FAKE_DIR/repo" && run 7 && echo "$code"; cd "$FAKE_DIR/repo" && run 8 --remote upstream --repo owner/name && echo "$code") > "$FAKE_DIR/codes"
+out="$(cat "$FAKE_DIR/codes")
+$(sed -E 's/ (-F|--json) .*//' "$FAKE_DIR/calls" 2>/dev/null)"
+code=0
+check "forge follows from the remote's URL" 0 "2
+0
+glab mr view 7
+gh pr checks 8 --repo owner/name
+gh pr checks 8 --repo owner/name"
+
 [ "$failures" -eq 0 ]
