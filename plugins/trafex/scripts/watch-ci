@@ -120,9 +120,9 @@ settle=${WATCH_CI_SETTLE:-30}
 settled=0
 
 if [ $((appear_timeout % 60)) -eq 0 ] && [ "$appear_timeout" -gt 0 ]; then
-  waited="$((appear_timeout / 60)) minutes"
+  appear_timeout_text="$((appear_timeout / 60)) minutes"
 else
-  waited="$appear_timeout seconds"
+  appear_timeout_text="$appear_timeout seconds"
 fi
 deadline=$((SECONDS + appear_timeout))
 
@@ -140,7 +140,7 @@ while :; do
 
   if [ "$total" -eq 0 ]; then
     if [ "$SECONDS" -ge "$deadline" ]; then
-      echo "NO CHECKS: PR $number has no CI checks after $waited."
+      echo "NO CHECKS: PR $number has no CI checks after $appear_timeout_text."
       exit 2
     fi
     sleep "$interval"
