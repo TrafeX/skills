@@ -44,6 +44,23 @@ snapshot_gitlab() {
       glab ci get -p "$id" ${repo:+-R "$repo"} -F json \
         --jq '.jobs[] | ["pass", .name, .web_url] | @tsv' 2>/dev/null
       ;;
+    failed|canceled)
+      local jobs
+      jobs=$(glab ci get -p "$id" ${repo:+-R "$repo"} -F json --jq '.jobs[]
+        | select((.status == "failed" or .status == "canceled") and (.allow_failure | not))
+        | [(if .status == "failed" then "fail" else "cancel" end), .name, .web_url] | @tsv' 2>/dev/null)
+      if [ -n "$jobs" ]; then
+        printf '%s\n' "$jobs"
+      else
+        # No job to blame, e.g. an invalid .gitlab-ci.yml: report the pipeline.
+        local state=fail
+        [ "$status" = canceled ] && state=cancel
+        printf '%s\tpipeline %s\t%s\n' "$state" "$id" "$url"
+      fi
+      ;;
+    *)
+      printf 'pending\tpipeline %s\t%s\n' "$id" "$url"
+      ;;
   esac
 }
 
