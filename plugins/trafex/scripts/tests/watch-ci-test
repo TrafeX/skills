@@ -105,4 +105,11 @@ check "GitHub: failed and cancelled checks are listed" 1 "FAILED: CI on PR 12 ha
 - test (fail): https://gh/run/2
 - deploy (cancel): https://gh/run/3"
 
+new_case
+respond gh-checks 1 '[{"name":"lint","bucket":"pending","link":"https://gh/run/1"}]'
+respond gh-checks 2 '[{"name":"lint","bucket":"pass","link":"https://gh/run/1"},{"name":"test","bucket":"pending","link":"https://gh/run/2"}]'
+respond gh-checks 3 '[{"name":"lint","bucket":"pass","link":"https://gh/run/1"},{"name":"test","bucket":"pass","link":"https://gh/run/2"}]'
+run 12 --forge github
+check "GitHub: pending checks are watched until they pass" 0 "GREEN: all 2 CI checks on PR 12 passed."
+
 [ "$failures" -eq 0 ]
