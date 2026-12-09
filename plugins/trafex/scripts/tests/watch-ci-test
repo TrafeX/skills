@@ -98,4 +98,11 @@ respond gh-checks 1 '[{"name":"lint","bucket":"pass","link":"https://gh/run/1"},
 run 12 --forge github
 check "GitHub: every check passed" 0 "GREEN: all 3 CI checks on PR 12 passed."
 
+new_case
+respond gh-checks 1 '[{"name":"lint","bucket":"pass","link":"https://gh/run/1"},{"name":"test","bucket":"fail","link":"https://gh/run/2"},{"name":"deploy","bucket":"cancel","link":"https://gh/run/3"},{"name":"build","bucket":"pending","link":"https://gh/run/4"}]'
+run 12 --forge github
+check "GitHub: failed and cancelled checks are listed" 1 "FAILED: CI on PR 12 has failing checks:
+- test (fail): https://gh/run/2
+- deploy (cancel): https://gh/run/3"
+
 [ "$failures" -eq 0 ]
