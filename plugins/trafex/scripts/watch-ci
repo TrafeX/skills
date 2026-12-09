@@ -31,13 +31,29 @@ snapshot_github() {
     --jq '.[] | [.bucket, .name, .link] | @tsv' 2>/dev/null
 }
 
-checks=$(snapshot_github)
-failed=$(printf '%s\n' "$checks" | awk -F'\t' '$1 == "fail" || $1 == "cancel" { print "- " $2 " (" $1 "): " $3 }')
-if [ -n "$failed" ]; then
-  echo "FAILED: CI on PR $number has failing checks:"
-  echo "$failed"
-  exit 1
-fi
-total=$(printf '%s\n' "$checks" | grep -c .)
-echo "GREEN: all $total CI checks on PR $number passed."
-exit 0
+interval=${WATCH_CI_INTERVAL:-20}
+
+while :; do
+  checks=$(snapshot_github)
+  total=0 pending=0 failed=
+  while IFS=$'\t' read -r state name link; do
+    [ -n "$state" ] || continue
+    total=$((total + 1))
+    case $state in
+      fail|cancel) failed+="- $name ($state): $link"$'\n' ;;
+      pending) pending=$((pending + 1)) ;;
+    esac
+  done <<< "$checks"
+
+  if [ -n "$failed" ]; then
+    echo "FAILED: CI on PR $number has failing checks:"
+    printf '%s' "$failed"
+    exit 1
+  fi
+  if [ "$pending" -gt 0 ]; then
+    sleep "$interval"
+    continue
+  fi
+  echo "GREEN: all $total CI checks on PR $number passed."
+  exit 0
+done
