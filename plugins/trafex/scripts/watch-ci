@@ -183,11 +183,13 @@ snapshot_gitlab() {
     listed=1
     printf '%s\t%s\t%s\n' "$state" "$name" "$link"
   done <<< "$jobs"
-  # Without a job to blame, e.g. an invalid .gitlab-ci.yml, report the pipeline.
+  # Without a job to list, report the pipeline itself: a failed one may have
+  # an invalid .gitlab-ci.yml, a passed one may have no jobs.
   [ -n "$listed" ] && return 0
   case $status in
     failed|canceled) printf '%s\tpipeline %s\t%s\n' "$(gitlab_state "$status")" "$id" "$url" ;;
     manual) printf 'manual\tpipeline %s\t%s\n' "$id" "$url" ;;
+    success|skipped) printf 'pass\tpipeline %s\t%s\n' "$id" "$url" ;;
   esac
 }
 
