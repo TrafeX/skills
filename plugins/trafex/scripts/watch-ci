@@ -176,6 +176,7 @@ appear_timeout=${WATCH_CI_APPEAR_TIMEOUT:-600}
 interval=${WATCH_CI_INTERVAL:-20}
 settle=${WATCH_CI_SETTLE:-30}
 settled=0
+appeared=0
 cli_failures=0
 max_cli_failures=3
 
@@ -210,14 +211,16 @@ while :; do
     esac
   done <<< "$checks"
 
+  # The appear deadline only holds until the first checks appeared.
   if [ "$total" -eq 0 ]; then
-    if [ "$SECONDS" -ge "$deadline" ]; then
+    if [ "$appeared" -eq 0 ] && [ "$SECONDS" -ge "$deadline" ]; then
       echo "NO CHECKS: PR $number has no CI checks after $appear_timeout_text."
       exit 2
     fi
     sleep "$interval"
     continue
   fi
+  appeared=1
   if [ -n "$failed" ]; then
     echo "FAILED: CI on PR $number has failing checks:"
     printf '%s' "$failed"
