@@ -93,4 +93,9 @@ run
 check "usage error without a number" 64 \
   "usage: watch-ci <pr-or-mr-number> [--repo <owner/name or group/project>] [--remote <name>] [--forge github|gitlab]"
 
+new_case
+respond gh-checks 1 '[{"name":"lint","bucket":"pass","link":"https://gh/run/1"},{"name":"test","bucket":"skipping","link":"https://gh/run/2"},{"name":"build","bucket":"pass","link":"https://gh/run/3"}]'
+run 12 --forge github
+check "GitHub: every check passed" 0 "GREEN: all 3 CI checks on PR 12 passed."
+
 [ "$failures" -eq 0 ]
