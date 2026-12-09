@@ -139,8 +139,9 @@ case $repo in
   *://*) parse_remote_url "$repo"; gitlab_host=$url_host ;;
 esac
 
-# The head pipeline of the merge request: pending while it runs, else one line
-# per job, or only the failing jobs when it failed. Nothing while the MR has no
+# The head pipeline of the merge request: every job when it passed, else the
+# jobs that decide (failed, cancelled or manual), plus the pipeline itself as
+# pending while it runs. Nothing while the MR has no
 # pipeline for its head commit yet.
 snapshot_gitlab() {
   local mr mr_sha id status url pipeline_sha ref project_id commit
@@ -162,10 +163,6 @@ snapshot_gitlab() {
       *) return 0 ;;
     esac
   fi
-  case $status in
-    success|manual|skipped|failed|canceled) ;;
-    *) printf 'pending\tpipeline %s\t%s\n' "$id" "$url"; return 0 ;;
-  esac
   jobs=$(glab ci get -p "$id" ${repo:+-R "$repo"} -F json \
     --jq '.jobs[] | [.status, .allow_failure, .name, .web_url] | @tsv' 2>"$err_file") || return 1
   while IFS=$'\t' read -r job_status allow_failure name link; do
@@ -185,11 +182,16 @@ snapshot_gitlab() {
   done <<< "$jobs"
   # Without a job to list, report the pipeline itself: a failed one may have
   # an invalid .gitlab-ci.yml, a passed one may have no jobs.
-  [ -n "$listed" ] && return 0
-  case $status in
+  [ -n "$listed" ] || case $status in
     failed|canceled) printf '%s\tpipeline %s\t%s\n' "$(gitlab_state "$status")" "$id" "$url" ;;
     manual) printf 'manual\tpipeline %s\t%s\n' "$id" "$url" ;;
     success|skipped) printf 'pass\tpipeline %s\t%s\n' "$id" "$url" ;;
+  esac
+  # A pipeline that still runs is pending; a failed job listed above still
+  # ends the watch.
+  case $status in
+    success|skipped|failed|canceled|manual) ;;
+    *) printf 'pending\tpipeline %s\t%s\n' "$id" "$url" ;;
   esac
 }
 

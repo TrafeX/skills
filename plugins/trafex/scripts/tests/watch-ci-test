@@ -218,6 +218,13 @@ run 7 --forge gitlab
 check "GitLab: a passed pipeline without jobs is green" 0 "GREEN: all 1 CI checks on PR 7 passed."
 
 new_case
+respond glab-mr 1 '{"iid":7,"sha":"abc","head_pipeline":{"id":903,"status":"running","web_url":"https://gl/p/903","sha":"abc","ref":"feature","project_id":5}}'
+respond glab-ci 1 '{"id":903,"status":"running","jobs":[{"id":1,"name":"test","status":"failed","allow_failure":false,"web_url":"https://gl/j/1"},{"id":2,"name":"flaky","status":"failed","allow_failure":true,"web_url":"https://gl/j/2"},{"id":3,"name":"build","status":"running","allow_failure":false,"web_url":"https://gl/j/3"}]}'
+run 7 --forge gitlab
+check "GitLab: a failed job ends the watch while the pipeline still runs" 1 "FAILED: CI on PR 7 has failing checks:
+- test (fail): https://gl/j/1"
+
+new_case
 respond glab-mr 1 '{"iid":7,"head_pipeline":null}'
 run 7 --forge gitlab
 check "GitLab: no pipeline appears before the timeout" 2 "NO CHECKS: PR 7 has no CI checks after 0 seconds."
