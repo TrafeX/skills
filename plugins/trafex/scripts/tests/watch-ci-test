@@ -135,6 +135,12 @@ run 12 --forge github
 check "GitHub: once checks appeared, an empty look does not end the watch" 0 "GREEN: all 1 CI checks on PR 12 passed."
 
 new_case
+respond gh-checks 1 '[{"name":"lint","bucket":"pass","link":"https://gh/run/1"},{"name":"e2e","bucket":"pending","link":"https://gh/run/5"}]'
+WATCH_CI_TIMEOUT=0 run 12 --forge github
+check "GitHub: checks still pending at the time limit are listed" 4 "WAITING: CI on PR 12 is still pending after 0 seconds:
+- e2e: https://gh/run/5"
+
+new_case
 respond gh-checks 1 "!exit 1
 HTTP 401: Bad credentials (https://api.github.com/graphql)"
 run 12 --forge github

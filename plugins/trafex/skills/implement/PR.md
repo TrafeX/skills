@@ -48,5 +48,6 @@ When it exits, tell the developer straight away what it printed:
 - `FAILED` (exit 1): name each failing check with its link and read its log: on GitHub `gh run view <run-id> --log-failed` (the run id is in the link, `.../actions/runs/<run-id>/...`), on GitLab `glab ci trace <job-id>` (the job id ends the link, `.../-/jobs/<job-id>`). Give the cause in a sentence or two and offer to fix it. A fix goes on `<branch>` as its own commit, followed by the settings' full checks and a push; then start `watch-ci` again.
 - `NO CHECKS` (exit 2): say the PR has no CI checks.
 - `ERROR` (exit 3): `gh` or `glab` kept failing, so the CI could not be read. Quote the error it printed, for example an expired login, and say what would fix it; once it is fixed, start `watch-ci` again.
+- `WAITING` (exit 4): CI did not finish within 90 minutes. Name what it still waits on, with links, and offer to start `watch-ci` again.
 
 The same holds after every later push to the PR: start a new `watch-ci` once the push is done, after stopping one that still runs.

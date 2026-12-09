@@ -21,10 +21,12 @@
 #   1   FAILED     one or more checks failed or were cancelled, listed with links
 #   2   NO CHECKS  no checks appeared in time
 #   3   ERROR      gh or glab failed 3 times in a row; its last error follows
+#   4   WAITING    checks still pending at the overall time limit, listed with links
 #   64  usage error
 #
-# Timings, in seconds: WATCH_CI_APPEAR_TIMEOUT (600), WATCH_CI_INTERVAL (20),
-# WATCH_CI_SETTLE (30). Needs only bash and an authenticated `gh` or `glab`.
+# Timings, in seconds: WATCH_CI_APPEAR_TIMEOUT (600), WATCH_CI_TIMEOUT (5400,
+# the overall limit), WATCH_CI_INTERVAL (20), WATCH_CI_SETTLE (30). Needs only
+# bash and an authenticated `gh` or `glab`.
 
 set -u
 
@@ -173,6 +175,7 @@ snapshot() {
 }
 
 appear_timeout=${WATCH_CI_APPEAR_TIMEOUT:-600}
+timeout=${WATCH_CI_TIMEOUT:-5400}
 interval=${WATCH_CI_INTERVAL:-20}
 settle=${WATCH_CI_SETTLE:-30}
 settled=0
@@ -180,12 +183,16 @@ appeared=0
 cli_failures=0
 max_cli_failures=3
 
-if [ $((appear_timeout % 60)) -eq 0 ] && [ "$appear_timeout" -gt 0 ]; then
-  appear_timeout_text="$((appear_timeout / 60)) minutes"
-else
-  appear_timeout_text="$appear_timeout seconds"
-fi
+# duration_text <seconds>: "10 minutes" or "45 seconds".
+duration_text() {
+  if [ $(($1 % 60)) -eq 0 ] && [ "$1" -gt 0 ]; then
+    echo "$(($1 / 60)) minutes"
+  else
+    echo "$1 seconds"
+  fi
+}
 deadline=$((SECONDS + appear_timeout))
+overall_deadline=$((SECONDS + timeout))
 
 while :; do
   if checks=$(snapshot); then
@@ -201,20 +208,29 @@ while :; do
     sleep "$interval"
     continue
   fi
-  total=0 pending=0 failed=
+  total=0 pending= failed=
   while IFS=$'\t' read -r state name link; do
     [ -n "$state" ] || continue
     total=$((total + 1))
     case $state in
       fail|cancel) failed+="- $name ($state): $link"$'\n' ;;
-      pending) pending=$((pending + 1)) ;;
+      pending) pending+="- $name: $link"$'\n' ;;
     esac
   done <<< "$checks"
+
+  # Past the overall limit, stop waiting for checks that are still pending.
+  if [ -z "$failed" ] && [ "$SECONDS" -ge "$overall_deadline" ] &&
+     { [ -n "$pending" ] || { [ "$total" -eq 0 ] && [ "$appeared" -eq 1 ]; }; }; then
+    echo "WAITING: CI on PR $number is still pending after $(duration_text "$timeout"):"
+    [ -n "$pending" ] || pending="- no checks are listed right now"$'\n'
+    printf '%s' "$pending"
+    exit 4
+  fi
 
   # The appear deadline only holds until the first checks appeared.
   if [ "$total" -eq 0 ]; then
     if [ "$appeared" -eq 0 ] && [ "$SECONDS" -ge "$deadline" ]; then
-      echo "NO CHECKS: PR $number has no CI checks after $appear_timeout_text."
+      echo "NO CHECKS: PR $number has no CI checks after $(duration_text "$appear_timeout")."
       exit 2
     fi
     sleep "$interval"
@@ -226,7 +242,7 @@ while :; do
     printf '%s' "$failed"
     exit 1
   fi
-  if [ "$pending" -gt 0 ]; then
+  if [ -n "$pending" ]; then
     settled=0
     sleep "$interval"
     continue
