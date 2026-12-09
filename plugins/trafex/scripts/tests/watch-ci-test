@@ -141,4 +141,9 @@ check "GitLab: failed and cancelled jobs are listed" 1 "FAILED: CI on PR 7 has f
 - test (fail): https://gl/j/2
 - deploy (cancel): https://gl/j/4"
 
+new_case
+respond glab-mr 1 '{"iid":7,"head_pipeline":null}'
+run 7 --forge gitlab
+check "GitLab: no pipeline appears before the timeout" 2 "NO CHECKS: PR 7 has no CI checks after 0 seconds."
+
 [ "$failures" -eq 0 ]
