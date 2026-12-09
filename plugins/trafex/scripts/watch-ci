@@ -74,35 +74,46 @@ snapshot_github() {
     --jq '.[] | [.bucket, .name, .link] | @tsv' 2>/dev/null
 }
 
+# The check state of a GitLab job or pipeline status.
+gitlab_state() {
+  case $1 in
+    failed) echo fail ;;
+    canceled) echo cancel ;;
+    *) echo pass ;;
+  esac
+}
+
 # The head pipeline of the merge request: pending while it runs, else one line
-# per job.
+# per job, or only the failing jobs when it failed.
 snapshot_gitlab() {
-  local pipeline id status url
+  local pipeline id status url jobs job_status allow_failure name link state blamed=
   pipeline=$(glab mr view "$number" ${repo:+-R "$repo"} -F json \
     --jq '.head_pipeline // empty | [.id, .status, .web_url] | @tsv' 2>/dev/null) || return 0
   [ -n "$pipeline" ] || return 0
   IFS=$'\t' read -r id status url <<< "$pipeline"
   case $status in
-    success|manual|skipped)
-      glab ci get -p "$id" ${repo:+-R "$repo"} -F json \
-        --jq '.jobs[] | ["pass", .name, .web_url] | @tsv' 2>/dev/null
-      ;;
+    success|manual|skipped|failed|canceled) ;;
+    *) printf 'pending\tpipeline %s\t%s\n' "$id" "$url"; return 0 ;;
+  esac
+  jobs=$(glab ci get -p "$id" ${repo:+-R "$repo"} -F json \
+    --jq '.jobs[] | [.status, .allow_failure, .name, .web_url] | @tsv' 2>/dev/null)
+  while IFS=$'\t' read -r job_status allow_failure name link; do
+    [ -n "$job_status" ] || continue
+    state=pass
+    [ "$allow_failure" = true ] || state=$(gitlab_state "$job_status")
+    case $status in
+      failed|canceled)
+        [ "$state" != pass ] || continue
+        blamed=1
+        ;;
+    esac
+    printf '%s\t%s\t%s\n' "$state" "$name" "$link"
+  done <<< "$jobs"
+  # A failed pipeline without a job to blame, e.g. an invalid .gitlab-ci.yml:
+  # report the pipeline.
+  case $status in
     failed|canceled)
-      local jobs
-      jobs=$(glab ci get -p "$id" ${repo:+-R "$repo"} -F json --jq '.jobs[]
-        | select((.status == "failed" or .status == "canceled") and (.allow_failure | not))
-        | [(if .status == "failed" then "fail" else "cancel" end), .name, .web_url] | @tsv' 2>/dev/null)
-      if [ -n "$jobs" ]; then
-        printf '%s\n' "$jobs"
-      else
-        # No job to blame, e.g. an invalid .gitlab-ci.yml: report the pipeline.
-        local state=fail
-        [ "$status" = canceled ] && state=cancel
-        printf '%s\tpipeline %s\t%s\n' "$state" "$id" "$url"
-      fi
-      ;;
-    *)
-      printf 'pending\tpipeline %s\t%s\n' "$id" "$url"
+      [ -n "$blamed" ] || printf '%s\tpipeline %s\t%s\n' "$(gitlab_state "$status")" "$id" "$url"
       ;;
   esac
 }
