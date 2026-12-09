@@ -1,6 +1,6 @@
 # Pull request
 
-This step works on GitHub (`gh`) and on GitLab (`glab`); the forge follows from the URL of `<remote>` (`git remote get-url <remote>`): one containing `gitlab` is GitLab, `github.com` is GitHub. "PR" means a merge request on GitLab. The large route ([LARGE.md](LARGE.md)) stays GitHub-only.
+This step works on GitHub (`gh`) and on GitLab (`glab`). The forge follows from the host in the URL of `<remote>` (`git remote get-url <remote>`): `github.com` is GitHub, a host containing `gitlab` is GitLab. For a self-hosted forge whose host says neither, ask the developer which forge it is; then open the PR with `gh` or `glab` accordingly and pass `--forge github|gitlab` to `watch-ci`. "PR" means a merge request on GitLab. The large route ([LARGE.md](LARGE.md)) stays GitHub-only.
 
 Every PR body is written by following `<upstream>/pr/SKILL.md` (Summary, Evidence, Merge Danger), using the glossary's terms, followed by a line naming the issues it closes:
 

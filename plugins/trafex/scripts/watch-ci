@@ -5,10 +5,10 @@
 # Usage: watch-ci <pr-or-mr-number> [--repo <owner/name or group/project>]
 #                 [--remote <name>] [--forge github|gitlab]
 #
-# The forge follows from --forge, else from the URL of --remote (default
-# origin): a URL containing "gitlab" is GitLab, "github.com" is GitHub. On
-# GitHub it reads the PR's checks; on GitLab the MR's head pipeline and its
-# jobs.
+# The forge follows from --forge, else from the host in the URL of --remote
+# (default origin): github.com is GitHub, a host containing "gitlab" is
+# GitLab; for any other host pass --forge. On GitHub it reads the PR's checks;
+# on GitLab the MR's head pipeline and its jobs.
 #
 # Waits up to 10 minutes for the first checks to appear, then polls. It stops
 # at the first failed or cancelled check. When nothing is pending any more it
@@ -51,17 +51,44 @@ while [ $# -gt 0 ]; do
   shift
 done
 
+# parse_remote_url <url>: sets url_host and url_path (without ".git") from an
+# https, ssh:// or scp-like (git@host:path) remote URL.
+parse_remote_url() {
+  local rest authority
+  url_host= url_path=
+  case $1 in
+    *://*)
+      rest=${1#*://}
+      authority=${rest%%/*}
+      authority=${authority##*@}
+      url_host=${authority%%:*}
+      [ "$rest" = "${rest#*/}" ] || url_path=${rest#*/}
+      ;;
+    *:*)
+      authority=${1%%:*}
+      url_host=${authority##*@}
+      url_path=${1#*:}
+      ;;
+  esac
+  url_path=${url_path%/}
+  url_path=${url_path%.git}
+}
+
 if [ -z "$forge" ]; then
-  url=$(git remote get-url "$remote" 2>/dev/null)
-  case $url in
+  parse_remote_url "$(git remote get-url "$remote" 2>/dev/null)"
+  case $url_host in
+    github.com) forge=github ;;
     *gitlab*) forge=gitlab ;;
-    *github.com*) forge=github ;;
   esac
 fi
 case $forge in
   github|gitlab) ;;
   *)
-    echo "watch-ci: cannot tell the forge from remote '$remote'; pass --forge github|gitlab" >&2
+    if [ -n "${url_host:-}" ]; then
+      echo "watch-ci: cannot tell the forge from host '$url_host' of remote '$remote'; pass --forge github|gitlab" >&2
+    else
+      echo "watch-ci: cannot tell the forge from remote '$remote'; pass --forge github|gitlab" >&2
+    fi
     echo "$usage" >&2
     exit 64
     ;;
