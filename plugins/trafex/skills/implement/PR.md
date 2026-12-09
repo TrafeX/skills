@@ -1,5 +1,7 @@
 # Pull request
 
+This step works on GitHub (`gh`) and on GitLab (`glab`). The forge follows from the host in the URL of `<remote>` (`git remote get-url <remote>`): `github.com` is GitHub, a host containing `gitlab` is GitLab. For a self-hosted forge whose host says neither, ask the developer which forge it is; then open the PR with `gh` or `glab` accordingly and pass `--forge github|gitlab` to `watch-ci`. "PR" means a merge request on GitLab. The large route ([LARGE.md](LARGE.md)) stays GitHub-only.
+
 Every PR body is written by following `<upstream>/pr/SKILL.md` (Summary, Evidence, Merge Danger), using the glossary's terms, followed by a line naming the issues it closes:
 
 ```markdown
@@ -8,7 +10,7 @@ Every PR body is written by following `<upstream>/pr/SKILL.md` (Summary, Evidenc
 Closes #<issue>
 ```
 
-Leave out the `Closes` line when there is no issue. The PR title follows the commit subject rule in the conventions the settings name.
+Leave out the `Closes` line when there is no issue; GitLab reads the same syntax. The PR title follows the commit subject rule in the conventions the settings name.
 
 ## Look at the change first
 
@@ -29,7 +31,23 @@ Read `../preview/SKILL.md`, relative to this skill's base directory, and follow 
 
 When the developer chose to open the PR, or asks for one, that is the approval: open it straight away, without first showing the title and body.
 
-- Small route: `git push -u <remote> <branch>`, then `gh pr create --base <base> --head <branch> --title "<title>" --body-file <file>`.
+- Small route: `git push -u <remote> <branch>`, then
+  - GitHub: `gh pr create --base <base> --head <branch> --title "<title>" --body-file <file>`;
+  - GitLab: `glab mr create --source-branch <branch> --target-branch <base> --title "<title>" --description-file <file> --yes`.
 - Large route: update the draft PR and mark it ready, as in [LARGE.md](LARGE.md) step 8.
 
 Report the PR's URL; they read the title and body there.
+
+## Watch CI
+
+Right after opening the PR, or marking it ready, start `<scripts>/watch-ci <n> --remote <remote>`. `<n>` is the PR's number. `<scripts>` is `../../scripts`, relative to this skill's base directory; call the script by its absolute path, from the worktree or checkout that has `<remote>`. Run it as a background command that notifies you when it exits, with a timeout of two hours. Do not poll it yourself and do not wait for it: hand back to the developer while it runs.
+
+When it exits, tell the developer straight away what it printed:
+
+- `GREEN` (exit 0): all checks passed; say so in one line with the PR's URL.
+- `FAILED` (exit 1): name each failing check with its link and read its log: on GitHub `gh run view <run-id> --log-failed` (the run id is in the link, `.../actions/runs/<run-id>/...`), on GitLab `glab ci trace <job-id>` (the job id ends the link, `.../-/jobs/<job-id>`). Give the cause in a sentence or two and offer to fix it. A fix goes on `<branch>` as its own commit, followed by the settings' full checks and a push; then start `watch-ci` again.
+- `NO CHECKS` (exit 2): say the PR has no CI checks.
+- `ERROR` (exit 3): `gh` or `glab` kept failing, so the CI could not be read. Quote the error it printed, for example an expired login, and say what would fix it; once it is fixed, start `watch-ci` again.
+- `WAITING` (exit 4): CI did not finish within 90 minutes, or a GitLab pipeline waits on a manual job. Name what it waits on, with links. For a manual job, say that someone has to start it; otherwise offer to start `watch-ci` again.
+
+The same holds after every later push to the PR: start a new `watch-ci` once the push is done, after stopping one that still runs.

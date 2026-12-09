@@ -1,0 +1,9 @@
+{
+  "extraKnownMarketplaces": {
+    "trafex": {
+      "source": { "source": "github", "repo": "TrafeX/skills" },
+      "autoUpdate": true
+    }
+  },
+  "enabledPlugins": { "trafex@trafex": true }
+}

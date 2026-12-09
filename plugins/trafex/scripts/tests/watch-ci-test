@@ -1,0 +1,267 @@
+#!/usr/bin/env bash
+# Tests for ../watch-ci. Fake `gh` and `glab` executables go first on PATH;
+# each replays scripted responses per scenario and logs its arguments.
+# Needs bash and jq (the fakes apply --jq with it). Prints one line per case
+# and exits non-zero when any case fails.
+
+set -u
+
+here=$(cd "$(dirname "$0")" && pwd)
+script=$here/../watch-ci
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+export WATCH_CI_APPEAR_TIMEOUT=0 WATCH_CI_INTERVAL=0 WATCH_CI_SETTLE=0
+
+# The fake CLI. Responses for a command live in $FAKE_DIR/<key>.<n>, where
+# <key> is gh-checks, glab-mr, glab-ci or glab-api and <n> counts that command's calls
+# from 1; the highest-numbered file repeats once the sequence runs out. A
+# response whose first line is "!exit <code>" prints the rest to stderr and
+# exits with that code. Every call is appended to $FAKE_DIR/calls.
+mkdir -p "$work/bin"
+cat > "$work/bin/fake" <<'FAKE'
+#!/usr/bin/env bash
+tool=$(basename "$0")
+echo "$tool $*" >> "$FAKE_DIR/calls"
+case "$tool $1 $2" in
+  "gh pr checks") key=gh-checks ;;
+  "glab mr view") key=glab-mr ;;
+  "glab ci get") key=glab-ci ;;
+  "glab api "*) key=glab-api ;;
+  *) echo "fake $tool: unexpected call: $*" >&2; exit 99 ;;
+esac
+count_file=$FAKE_DIR/$key.count
+n=$(( $(cat "$count_file" 2>/dev/null || echo 0) + 1 ))
+echo "$n" > "$count_file"
+file=$FAKE_DIR/$key.$n
+if [ ! -e "$file" ]; then
+  file=$(ls "$FAKE_DIR/$key".[0-9]* | sort -t. -k2 -n | tail -n1)
+fi
+first=$(head -n1 "$file")
+if [[ $first == '!exit '* ]]; then
+  tail -n +2 "$file" >&2
+  exit "${first#!exit }"
+fi
+jq_expr=
+while [ $# -gt 0 ]; do
+  [ "$1" = --jq ] && { jq_expr=$2; shift; }
+  shift
+done
+if [ -n "$jq_expr" ]; then jq -r "$jq_expr" "$file"; else cat "$file"; fi
+FAKE
+chmod +x "$work/bin/fake"
+ln -s fake "$work/bin/gh"
+ln -s fake "$work/bin/glab"
+export PATH=$work/bin:$PATH
+
+failures=0
+case_no=0
+
+# new_case: a fresh scenario directory, exported as FAKE_DIR.
+new_case() {
+  case_no=$((case_no + 1))
+  export FAKE_DIR=$work/case$case_no
+  mkdir -p "$FAKE_DIR"
+}
+
+# respond <key> <n> <content>
+respond() {
+  printf '%s\n' "$3" > "$FAKE_DIR/$1.$2"
+}
+
+# run <args...>: runs watch-ci, sets $out and $code.
+run() {
+  out=$("$script" "$@" 2>&1)
+  code=$?
+}
+
+# check <name> <expected code> <expected output>
+check() {
+  if [ "$code" = "$2" ] && [ "$out" = "$3" ]; then
+    echo "ok   $1"
+  else
+    echo "FAIL $1"
+    echo "     expected exit $2, output:"; printf '%s\n' "$3" | sed 's/^/       /'
+    echo "     got exit $code, output:"; printf '%s\n' "$out" | sed 's/^/       /'
+    failures=$((failures + 1))
+  fi
+}
+
+# --- cases ---
+
+new_case
+run
+check "usage error without a number" 64 \
+  "usage: watch-ci <pr-or-mr-number> [--repo <owner/name or group/project>] [--remote <name>] [--forge github|gitlab]"
+
+new_case
+respond gh-checks 1 '[{"name":"lint","bucket":"pass","link":"https://gh/run/1"},{"name":"test","bucket":"skipping","link":"https://gh/run/2"},{"name":"build","bucket":"pass","link":"https://gh/run/3"}]'
+run 12 --forge github
+check "GitHub: every check passed" 0 "GREEN: all 3 CI checks on PR 12 passed."
+
+new_case
+respond gh-checks 1 '[{"name":"lint","bucket":"pass","link":"https://gh/run/1"},{"name":"test","bucket":"fail","link":"https://gh/run/2"},{"name":"deploy","bucket":"cancel","link":"https://gh/run/3"},{"name":"build","bucket":"pending","link":"https://gh/run/4"}]'
+run 12 --forge github
+check "GitHub: failed and cancelled checks are listed" 1 "FAILED: CI on PR 12 has failing checks:
+- test (fail): https://gh/run/2
+- deploy (cancel): https://gh/run/3"
+
+new_case
+respond gh-checks 1 '[{"name":"lint","bucket":"pending","link":"https://gh/run/1"}]'
+respond gh-checks 2 '[{"name":"lint","bucket":"pass","link":"https://gh/run/1"},{"name":"test","bucket":"pending","link":"https://gh/run/2"}]'
+respond gh-checks 3 '[{"name":"lint","bucket":"pass","link":"https://gh/run/1"},{"name":"test","bucket":"pass","link":"https://gh/run/2"}]'
+run 12 --forge github
+check "GitHub: pending checks are watched until they pass" 0 "GREEN: all 2 CI checks on PR 12 passed."
+
+new_case
+respond gh-checks 1 '[{"name":"lint","bucket":"pass","link":"https://gh/run/1"}]'
+respond gh-checks 2 '[{"name":"lint","bucket":"pass","link":"https://gh/run/1"},{"name":"e2e","bucket":"pending","link":"https://gh/run/5"}]'
+respond gh-checks 3 '[{"name":"lint","bucket":"pass","link":"https://gh/run/1"},{"name":"e2e","bucket":"fail","link":"https://gh/run/5"}]'
+run 12 --forge github
+check "GitHub: a check that starts after the rest passed is still caught" 1 "FAILED: CI on PR 12 has failing checks:
+- e2e (fail): https://gh/run/5"
+
+new_case
+respond gh-checks 1 "!exit 1
+no checks reported on the 'feature' branch"
+run 12 --forge github
+check "GitHub: no checks appear before the timeout" 2 "NO CHECKS: PR 12 has no CI checks after 0 seconds."
+
+new_case
+respond gh-checks 1 '[{"name":"lint","bucket":"pending","link":"https://gh/run/1"}]'
+respond gh-checks 2 "!exit 1
+no checks reported on the 'feature' branch"
+respond gh-checks 3 '[{"name":"lint","bucket":"pass","link":"https://gh/run/1"}]'
+run 12 --forge github
+check "GitHub: once checks appeared, an empty look does not end the watch" 0 "GREEN: all 1 CI checks on PR 12 passed."
+
+new_case
+respond gh-checks 1 '[{"name":"lint","bucket":"pass","link":"https://gh/run/1"},{"name":"e2e","bucket":"pending","link":"https://gh/run/5"}]'
+WATCH_CI_TIMEOUT=0 run 12 --forge github
+check "GitHub: checks still pending at the time limit are listed" 4 "WAITING: CI on PR 12 is still pending after 0 seconds:
+- e2e: https://gh/run/5"
+
+new_case
+respond gh-checks 1 "!exit 1
+HTTP 401: Bad credentials (https://api.github.com/graphql)"
+run 12 --forge github
+check "GitHub: a CLI that keeps failing is an error, not 'no checks'" 3 "ERROR: cannot read the CI of PR 12; gh failed 3 times in a row:
+HTTP 401: Bad credentials (https://api.github.com/graphql)"
+
+new_case
+respond gh-checks 1 "!exit 1
+HTTP 502: Bad Gateway"
+respond gh-checks 2 '[{"name":"lint","bucket":"pass","link":"https://gh/run/1"}]'
+run 12 --forge github
+check "GitHub: a CLI failure is retried" 0 "GREEN: all 1 CI checks on PR 12 passed."
+
+new_case
+respond glab-mr 1 "!exit 1
+ERROR: 404 Project Not Found"
+run 7 --forge gitlab
+check "GitLab: a CLI that keeps failing is an error, not 'no checks'" 3 "ERROR: cannot read the CI of PR 7; glab failed 3 times in a row:
+ERROR: 404 Project Not Found"
+
+new_case
+respond glab-mr 1 '{"iid":7,"sha":"abc","head_pipeline":{"id":900,"status":"success","web_url":"https://gl/p/900","sha":"abc","ref":"feature","project_id":5}}'
+respond glab-ci 1 '{"id":900,"status":"success","jobs":[{"id":1,"name":"lint","status":"success","allow_failure":false,"web_url":"https://gl/j/1"},{"id":2,"name":"test","status":"success","allow_failure":false,"web_url":"https://gl/j/2"}]}'
+run 7 --forge gitlab
+check "GitLab: the head pipeline passed" 0 "GREEN: all 2 CI checks on PR 7 passed."
+
+new_case
+respond glab-mr 1 '{"iid":7,"sha":"abc","head_pipeline":{"id":901,"status":"running","web_url":"https://gl/p/901","sha":"abc","ref":"feature","project_id":5}}'
+respond glab-mr 2 '{"iid":7,"sha":"abc","head_pipeline":{"id":901,"status":"failed","web_url":"https://gl/p/901","sha":"abc","ref":"feature","project_id":5}}'
+respond glab-ci 1 '{"id":901,"status":"failed","jobs":[{"id":1,"name":"lint","status":"success","allow_failure":false,"web_url":"https://gl/j/1"},{"id":2,"name":"test","status":"failed","allow_failure":false,"web_url":"https://gl/j/2"},{"id":3,"name":"flaky","status":"failed","allow_failure":true,"web_url":"https://gl/j/3"},{"id":4,"name":"deploy","status":"canceled","allow_failure":false,"web_url":"https://gl/j/4"}]}'
+run 7 --forge gitlab
+check "GitLab: failed and cancelled jobs are listed" 1 "FAILED: CI on PR 7 has failing checks:
+- test (fail): https://gl/j/2
+- deploy (cancel): https://gl/j/4"
+
+new_case
+respond glab-mr 1 '{"iid":7,"sha":"new","head_pipeline":{"id":899,"status":"success","web_url":"https://gl/p/899","sha":"old","ref":"feature","project_id":5}}'
+run 7 --forge gitlab
+check "GitLab: the head pipeline of an older commit does not count" 2 "NO CHECKS: PR 7 has no CI checks after 0 seconds."
+
+new_case
+respond glab-mr 1 '{"iid":7,"sha":"head","head_pipeline":{"id":902,"status":"success","web_url":"https://gl/p/902","sha":"merge","ref":"refs/merge-requests/7/merge","project_id":5}}'
+respond glab-api 1 '{"id":"merge","parent_ids":["target","head"]}'
+respond glab-ci 1 '{"id":902,"status":"success","jobs":[{"id":1,"name":"lint","status":"success","allow_failure":false,"web_url":"https://gl/j/1"}]}'
+run 7 --forge gitlab --repo https://gitlab.example.com/group/project
+out="$out
+$(grep 'glab api' "$FAKE_DIR/calls" | sort -u)"
+check "GitLab: a merged-results pipeline of the head commit counts" 0 "GREEN: all 1 CI checks on PR 7 passed.
+glab api --hostname gitlab.example.com projects/5/repository/commits/merge"
+
+new_case
+respond glab-mr 1 '{"iid":7,"sha":"head","head_pipeline":{"id":902,"status":"success","web_url":"https://gl/p/902","sha":"merge","ref":"refs/merge-requests/7/merge","project_id":5}}'
+respond glab-api 1 '{"id":"merge","parent_ids":["target","older"]}'
+run 7 --forge gitlab
+check "GitLab: a merged-results pipeline of an older commit does not count" 2 "NO CHECKS: PR 7 has no CI checks after 0 seconds."
+
+new_case
+respond glab-mr 1 '{"iid":7,"sha":"abc","head_pipeline":{"id":903,"status":"manual","web_url":"https://gl/p/903","sha":"abc","ref":"feature","project_id":5}}'
+respond glab-ci 1 '{"id":903,"status":"manual","jobs":[{"id":1,"name":"lint","status":"success","allow_failure":false,"web_url":"https://gl/j/1"},{"id":2,"name":"deploy","status":"manual","allow_failure":false,"web_url":"https://gl/j/2"}]}'
+run 7 --forge gitlab
+check "GitLab: a pipeline blocked on a manual job is waiting, not green" 4 "WAITING: CI on PR 7 waits on manual jobs:
+- deploy: https://gl/j/2"
+
+new_case
+respond glab-mr 1 '{"iid":7,"sha":"abc","head_pipeline":{"id":903,"status":"skipped","web_url":"https://gl/p/903","sha":"abc","ref":"feature","project_id":5}}'
+respond glab-ci 1 '{"id":903,"status":"skipped","jobs":[{"id":1,"name":"lint","status":"skipped","allow_failure":false,"web_url":"https://gl/j/1"}]}'
+run 7 --forge gitlab
+check "GitLab: a skipped pipeline is green" 0 "GREEN: all 1 CI checks on PR 7 passed."
+
+new_case
+respond glab-mr 1 '{"iid":7,"sha":"abc","head_pipeline":{"id":903,"status":"success","web_url":"https://gl/p/903","sha":"abc","ref":"feature","project_id":5}}'
+respond glab-ci 1 '{"id":903,"status":"success","jobs":[]}'
+run 7 --forge gitlab
+check "GitLab: a passed pipeline without jobs is green" 0 "GREEN: all 1 CI checks on PR 7 passed."
+
+new_case
+respond glab-mr 1 '{"iid":7,"sha":"abc","head_pipeline":{"id":903,"status":"running","web_url":"https://gl/p/903","sha":"abc","ref":"feature","project_id":5}}'
+respond glab-ci 1 '{"id":903,"status":"running","jobs":[{"id":1,"name":"test","status":"failed","allow_failure":false,"web_url":"https://gl/j/1"},{"id":2,"name":"flaky","status":"failed","allow_failure":true,"web_url":"https://gl/j/2"},{"id":3,"name":"build","status":"running","allow_failure":false,"web_url":"https://gl/j/3"}]}'
+run 7 --forge gitlab
+check "GitLab: a failed job ends the watch while the pipeline still runs" 1 "FAILED: CI on PR 7 has failing checks:
+- test (fail): https://gl/j/1"
+
+new_case
+respond glab-mr 1 '{"iid":7,"head_pipeline":null}'
+run 7 --forge gitlab
+check "GitLab: no pipeline appears before the timeout" 2 "NO CHECKS: PR 7 has no CI checks after 0 seconds."
+
+new_case
+git init -q "$FAKE_DIR/repo"
+git -C "$FAKE_DIR/repo" remote add origin git@gitlab.example.com:group/project.git
+git -C "$FAKE_DIR/repo" remote add upstream https://github.com/owner/name.git
+respond glab-mr 1 '{"iid":7,"head_pipeline":null}'
+respond gh-checks 1 '[{"name":"lint","bucket":"pass","link":"https://gh/run/1"}]'
+(cd "$FAKE_DIR/repo" && run 7 && echo "$code"; cd "$FAKE_DIR/repo" && run 8 --remote upstream && echo "$code") > "$FAKE_DIR/codes"
+out="$(cat "$FAKE_DIR/codes")
+$(sed -E 's/ (-F|--json) .*//' "$FAKE_DIR/calls" 2>/dev/null)"
+code=0
+check "forge and repo follow from the remote's URL" 0 "2
+0
+glab mr view 7 -R https://gitlab.example.com/group/project
+gh pr checks 8 --repo github.com/owner/name
+gh pr checks 8 --repo github.com/owner/name"
+
+new_case
+git init -q "$FAKE_DIR/repo"
+git -C "$FAKE_DIR/repo" remote add origin https://github.com/acme/gitlab-exporter.git
+git -C "$FAKE_DIR/repo" remote add selfhosted ssh://git@gitlab.example.com:2222/group/project.git
+git -C "$FAKE_DIR/repo" remote add other git@git.example.org:group/project.git
+respond gh-checks 1 '[{"name":"lint","bucket":"pass","link":"https://gh/run/1"}]'
+respond glab-mr 1 '{"iid":7,"head_pipeline":null}'
+(cd "$FAKE_DIR/repo" && run 8 --repo acme/gitlab-exporter && echo "$code"; run 7 --remote selfhosted --repo group/project && echo "$code"; run 9 --remote other && echo "$code $out") > "$FAKE_DIR/codes"
+out="$(cat "$FAKE_DIR/codes")
+$(sed -E 's/ (-F|--json) .*//' "$FAKE_DIR/calls" 2>/dev/null)"
+code=0
+check "forge follows from the remote's host, not a substring" 0 "0
+2
+64 watch-ci: cannot tell the forge from host 'git.example.org' of remote 'other'; pass --forge github|gitlab
+usage: watch-ci <pr-or-mr-number> [--repo <owner/name or group/project>] [--remote <name>] [--forge github|gitlab]
+gh pr checks 8 --repo acme/gitlab-exporter
+gh pr checks 8 --repo acme/gitlab-exporter
+glab mr view 7 -R group/project"
+
+[ "$failures" -eq 0 ]

@@ -1,0 +1,294 @@
+#!/usr/bin/env bash
+# Watch the CI of a pull request (GitHub) or merge request (GitLab) until it
+# fails or passes.
+#
+# Usage: watch-ci <pr-or-mr-number> [--repo <owner/name or group/project>]
+#                 [--remote <name>] [--forge github|gitlab]
+#
+# The forge follows from --forge, else from the host in the URL of --remote
+# (default origin): github.com is GitHub, a host containing "gitlab" is
+# GitLab; for any other host pass --forge. Without --repo the repo is the one
+# that URL points at. On GitHub it reads the PR's checks; on GitLab the MR's
+# head pipeline and its jobs, once that pipeline tests the MR's latest commit.
+#
+# Waits up to 10 minutes for the first checks to appear, then polls. It stops
+# at the first failed or cancelled check. When nothing is pending any more it
+# waits 30 seconds and looks again, so workflows that start after others are
+# not missed. A failing gh or glab call is retried at the poll interval. It
+# prints one summary and exits:
+#
+#   0   GREEN      every check passed (or was skipped)
+#   1   FAILED     one or more checks failed or were cancelled, listed with links
+#   2   NO CHECKS  no checks appeared in time
+#   3   ERROR      gh or glab failed 3 times in a row; its last error follows
+#   4   WAITING    checks still pending at the overall time limit, or a GitLab
+#                  pipeline blocked on a manual job; listed with links
+#   64  usage error
+#
+# Timings, in seconds: WATCH_CI_APPEAR_TIMEOUT (600), WATCH_CI_TIMEOUT (5400,
+# the overall limit), WATCH_CI_INTERVAL (20), WATCH_CI_SETTLE (30). Needs only
+# bash and an authenticated `gh` or `glab`.
+
+set -u
+
+usage="usage: watch-ci <pr-or-mr-number> [--repo <owner/name or group/project>] [--remote <name>] [--forge github|gitlab]"
+
+if [ $# -lt 1 ]; then
+  echo "$usage" >&2
+  exit 64
+fi
+
+number=$1
+shift
+repo=
+remote=origin
+forge=
+while [ $# -gt 0 ]; do
+  if [ $# -lt 2 ]; then
+    echo "$usage" >&2
+    exit 64
+  fi
+  case $1 in
+    --repo) repo=$2; shift ;;
+    --remote) remote=$2; shift ;;
+    --forge) forge=$2; shift ;;
+    *) echo "$usage" >&2; exit 64 ;;
+  esac
+  shift
+done
+
+# parse_remote_url <url>: sets url_host and url_path (without ".git") from an
+# https, ssh:// or scp-like (git@host:path) remote URL.
+parse_remote_url() {
+  local rest authority
+  url_host= url_path=
+  case $1 in
+    *://*)
+      rest=${1#*://}
+      authority=${rest%%/*}
+      authority=${authority##*@}
+      url_host=${authority%%:*}
+      [ "$rest" = "${rest#*/}" ] || url_path=${rest#*/}
+      ;;
+    *:*)
+      authority=${1%%:*}
+      url_host=${authority##*@}
+      url_path=${1#*:}
+      ;;
+  esac
+  url_path=${url_path%/}
+  url_path=${url_path%.git}
+}
+
+parse_remote_url "$(git remote get-url "$remote" 2>/dev/null)"
+if [ -z "$forge" ]; then
+  case $url_host in
+    github.com) forge=github ;;
+    *gitlab*) forge=gitlab ;;
+  esac
+fi
+case $forge in
+  github|gitlab) ;;
+  *)
+    if [ -n "$url_host" ]; then
+      echo "watch-ci: cannot tell the forge from host '$url_host' of remote '$remote'; pass --forge github|gitlab" >&2
+    else
+      echo "watch-ci: cannot tell the forge from remote '$remote'; pass --forge github|gitlab" >&2
+    fi
+    echo "$usage" >&2
+    exit 64
+    ;;
+esac
+
+# Without --repo, the repo is the one the remote's URL points at, so the CLI
+# does not fall back to another remote of the checkout.
+if [ -z "$repo" ] && [ -n "$url_host" ] && [ -n "$url_path" ]; then
+  case $forge in
+    github) repo=$url_host/$url_path ;;
+    gitlab) repo=https://$url_host/$url_path ;;
+  esac
+fi
+
+err_file=$(mktemp)
+trap 'rm -f "$err_file"' EXIT
+
+# snapshot: one line per check, "<state><TAB><name><TAB><link>", with state
+# pass, fail, pending, skipping, cancel or (GitLab) manual; nothing while there are no checks
+# yet. Returns non-zero when the CLI failed, with its stderr in $err_file.
+snapshot_github() {
+  local rc
+  gh pr checks "$number" ${repo:+--repo "$repo"} --json name,bucket,link \
+    --jq '.[] | [.bucket, .name, .link] | @tsv' 2>"$err_file"
+  rc=$?
+  # Exit 8 means checks are pending.
+  [ "$rc" -eq 0 ] || [ "$rc" -eq 8 ] || grep -q 'no checks reported' "$err_file"
+}
+
+# The check state of a GitLab job or pipeline status.
+gitlab_state() {
+  case $1 in
+    failed) echo fail ;;
+    canceled) echo cancel ;;
+    *) echo pass ;;
+  esac
+}
+
+# The GitLab host for `glab api`, when --repo or the remote names one.
+gitlab_host=
+case $repo in
+  *://*) parse_remote_url "$repo"; gitlab_host=$url_host ;;
+esac
+
+# The head pipeline of the merge request: every job when it passed, else the
+# jobs that decide (failed, cancelled or manual), plus the pipeline itself as
+# pending while it runs. Nothing while the MR has no
+# pipeline for its head commit yet.
+snapshot_gitlab() {
+  local mr mr_sha id status url pipeline_sha ref project_id commit
+  local jobs job_status allow_failure name link state listed=
+  mr=$(glab mr view "$number" ${repo:+-R "$repo"} -F json \
+    --jq '[.sha] + (.head_pipeline // empty | [.id, .status, .web_url, .sha, .ref, .project_id]) | @tsv' \
+    2>"$err_file") || return 1
+  IFS=$'\t' read -r mr_sha id status url pipeline_sha ref project_id <<< "$mr"
+  [ -n "$id" ] || return 0
+  if [ "$pipeline_sha" != "$mr_sha" ]; then
+    case $ref in
+      refs/merge-requests/*/merge|refs/merge-requests/*/train)
+        # A merged-results or merge-train pipeline runs on a merge commit,
+        # one of whose parents is the head commit it tests.
+        commit=$(glab api ${gitlab_host:+--hostname "$gitlab_host"} \
+          "projects/$project_id/repository/commits/$pipeline_sha" 2>"$err_file") || return 1
+        [[ $commit =~ \"parent_ids\":\[[^]]*\"$mr_sha\" ]] || return 0
+        ;;
+      *) return 0 ;;
+    esac
+  fi
+  jobs=$(glab ci get -p "$id" ${repo:+-R "$repo"} -F json \
+    --jq '.jobs[] | [.status, .allow_failure, .name, .web_url] | @tsv' 2>"$err_file") || return 1
+  while IFS=$'\t' read -r job_status allow_failure name link; do
+    [ -n "$job_status" ] || continue
+    state=pass
+    case $job_status in
+      failed|canceled) [ "$allow_failure" = true ] || state=$(gitlab_state "$job_status") ;;
+      manual) [ "$status" = manual ] && state=manual ;;
+    esac
+    # A passed pipeline lists every job; any other only the jobs that decide.
+    case $status in
+      success|skipped) ;;
+      *) [ "$state" != pass ] || continue ;;
+    esac
+    listed=1
+    printf '%s\t%s\t%s\n' "$state" "$name" "$link"
+  done <<< "$jobs"
+  # Without a job to list, report the pipeline itself: a failed one may have
+  # an invalid .gitlab-ci.yml, a passed one may have no jobs.
+  [ -n "$listed" ] || case $status in
+    failed|canceled) printf '%s\tpipeline %s\t%s\n' "$(gitlab_state "$status")" "$id" "$url" ;;
+    manual) printf 'manual\tpipeline %s\t%s\n' "$id" "$url" ;;
+    success|skipped) printf 'pass\tpipeline %s\t%s\n' "$id" "$url" ;;
+  esac
+  # A pipeline that still runs is pending; a failed job listed above still
+  # ends the watch.
+  case $status in
+    success|skipped|failed|canceled|manual) ;;
+    *) printf 'pending\tpipeline %s\t%s\n' "$id" "$url" ;;
+  esac
+}
+
+snapshot() {
+  case $forge in
+    github) snapshot_github ;;
+    gitlab) snapshot_gitlab ;;
+  esac
+}
+
+appear_timeout=${WATCH_CI_APPEAR_TIMEOUT:-600}
+timeout=${WATCH_CI_TIMEOUT:-5400}
+interval=${WATCH_CI_INTERVAL:-20}
+settle=${WATCH_CI_SETTLE:-30}
+settled=0
+appeared=0
+cli_failures=0
+max_cli_failures=3
+
+# duration_text <seconds>: "10 minutes" or "45 seconds".
+duration_text() {
+  if [ $(($1 % 60)) -eq 0 ] && [ "$1" -gt 0 ]; then
+    echo "$(($1 / 60)) minutes"
+  else
+    echo "$1 seconds"
+  fi
+}
+deadline=$((SECONDS + appear_timeout))
+overall_deadline=$((SECONDS + timeout))
+
+while :; do
+  if checks=$(snapshot); then
+    cli_failures=0
+  else
+    cli_failures=$((cli_failures + 1))
+    if [ "$cli_failures" -ge "$max_cli_failures" ]; then
+      [ "$forge" = github ] && cli=gh || cli=glab
+      echo "ERROR: cannot read the CI of PR $number; $cli failed $cli_failures times in a row:"
+      cat "$err_file"
+      exit 3
+    fi
+    sleep "$interval"
+    continue
+  fi
+  total=0 pending= failed= manual=
+  while IFS=$'\t' read -r state name link; do
+    [ -n "$state" ] || continue
+    total=$((total + 1))
+    case $state in
+      fail|cancel) failed+="- $name ($state): $link"$'\n' ;;
+      pending) pending+="- $name: $link"$'\n' ;;
+      manual) manual+="- $name: $link"$'\n' ;;
+    esac
+  done <<< "$checks"
+
+  # Past the overall limit, stop waiting for checks that are still pending.
+  if [ -z "$failed" ] && [ "$SECONDS" -ge "$overall_deadline" ] &&
+     { [ -n "$pending" ] || { [ "$total" -eq 0 ] && [ "$appeared" -eq 1 ]; }; }; then
+    echo "WAITING: CI on PR $number is still pending after $(duration_text "$timeout"):"
+    [ -n "$pending" ] || pending="- no checks are listed right now"$'\n'
+    printf '%s' "$pending"
+    exit 4
+  fi
+
+  # The appear deadline only holds until the first checks appeared.
+  if [ "$total" -eq 0 ]; then
+    if [ "$appeared" -eq 0 ] && [ "$SECONDS" -ge "$deadline" ]; then
+      echo "NO CHECKS: PR $number has no CI checks after $(duration_text "$appear_timeout")."
+      exit 2
+    fi
+    sleep "$interval"
+    continue
+  fi
+  appeared=1
+  if [ -n "$failed" ]; then
+    echo "FAILED: CI on PR $number has failing checks:"
+    printf '%s' "$failed"
+    exit 1
+  fi
+  if [ -n "$pending" ]; then
+    settled=0
+    sleep "$interval"
+    continue
+  fi
+  # A GitLab pipeline blocked on a manual job waits for a person.
+  if [ -n "$manual" ]; then
+    echo "WAITING: CI on PR $number waits on manual jobs:"
+    printf '%s' "$manual"
+    exit 4
+  fi
+  # Nothing pending: wait and look once more, so workflows that start after
+  # the others are not missed.
+  if [ "$settled" -eq 0 ]; then
+    settled=1
+    sleep "$settle"
+    continue
+  fi
+  echo "GREEN: all $total CI checks on PR $number passed."
+  exit 0
+done
