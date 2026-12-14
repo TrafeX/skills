@@ -34,4 +34,4 @@ Next to the settings, the repo has `docs/agents/issue-tracker.md`, as Matt Pococ
 
 ## When the file is missing
 
-Before step 1, propose the values from the repo itself: `git remote -v` and the default branch for the remote and base branch, the package manifest or Makefile for the commands, and the files that exist for the conventions, glossary and ADRs. Show the proposal to the developer and let them correct it. Use the confirmed values for this change, and after step 2 write them to `docs/agents/implement.md` in the worktree from step 2, so the file travels with the change in its PR.
+Before step 1, propose the values from the repo itself: `git remote -v` and the default branch for the remote and base branch, the package manifest or Makefile for the commands, and the files that exist for the conventions, glossary and ADRs. Show the proposal to the developer and let them correct it. Use the confirmed values for this change, and after step 2 write them to `docs/agents/implement.md` in that worktree, so the file travels with the change in its PR.
