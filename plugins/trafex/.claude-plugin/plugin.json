@@ -1,6 +1,6 @@
 {
   "name": "trafex",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "description": "One way of working for every change to a repo: worktree, grilling, test-first build, three-axis code review, a PR and watching its CI; plus previews of a worktree on your phone over the tailnet.",
   "author": {
     "name": "Tim de Pater"
