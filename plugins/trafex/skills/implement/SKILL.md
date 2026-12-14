@@ -33,8 +33,9 @@ Reuse the current worktree, for example when an editor or tool already made the 
 To reuse it:
 
 1. Keep its branch. When its name does not follow the conventions the settings name, and it has no upstream on `<remote>` and no PR, rename it with `git branch -m <new-name>`.
-2. When it has no commits of its own and a clean status: `git merge --ff-only <remote>/<base>`.
-3. Run the settings' install command.
+2. When its upstream is `<remote>/<base>` (`git rev-parse --abbrev-ref @{upstream}`), as after `git worktree add -b` from `<remote>/<base>`: `git branch --unset-upstream`.
+3. When it has no commits of its own and a clean status: `git merge --ff-only <remote>/<base>`.
+4. Run the settings' install command.
 
 Otherwise, open a fresh worktree:
 
