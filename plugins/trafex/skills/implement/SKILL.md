@@ -27,6 +27,7 @@ Reuse the current worktree, for example when an editor or tool already made the 
 
 - it is a linked worktree: `git rev-parse --path-format=absolute --git-dir` differs from `git rev-parse --path-format=absolute --git-common-dir`;
 - it is on a branch other than `<base>`: `git branch --show-current` prints a name, and not `<base>`;
+- no merged PR has that branch as head: `gh pr list --state merged --head <branch>` (on GitLab `glab mr list --merged --source-branch <branch>`) returns none;
 - its own commits (`git log <remote>/<base>..HEAD`) and uncommitted changes (`git status --porcelain`) are none, or clearly part of this request. When unsure, ask the developer.
 
 To reuse it:
