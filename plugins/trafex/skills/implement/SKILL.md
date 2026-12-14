@@ -1,6 +1,6 @@
 ---
 name: implement
-description: "The starting point for any change to a repo, small or large: code, docs, ADRs or prompt text. Opens a fresh worktree off the base branch, or reuses the one the session runs in when it was made for the change, grills the change while updating the glossary and ADRs, classifies it small or large, builds it test-first, runs a code review on three axes and opens a PR written with the pr skill. Use whenever the developer asks to change, fix, add or build something in a repo that uses this way of working, or passes an issue to implement, even without naming this skill."
+description: "The starting point for any change to a repo, small or large: code, docs, ADRs or prompt text. Works in a worktree off the base branch, grills the change while updating the glossary and ADRs, classifies it small or large, builds it test-first, runs a code review on three axes and opens a PR written with the pr skill. Use whenever the developer asks to change, fix, add or build something in a repo that uses this way of working, or passes an issue to implement, even without naming this skill."
 ---
 
 # implement
