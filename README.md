@@ -43,7 +43,7 @@ The skill reads the repo's `docs/agents/implement.md` for everything that differ
 
 It also expects `docs/agents/issue-tracker.md`, as Matt Pocock's skills do (`/setup-matt-pocock-skills` writes it).
 
-In a session inside the [Orca](https://github.com/stablyai/orca) app, the skill hands the change to a new Orca workspace with its own agent session, unless you ask it to work in the current one. Without Orca, nothing changes.
+In a session inside the [Orca](https://github.com/stablyai/orca) app, the skill hands the change to a new Orca workspace with its own agent session, unless you ask it to work in the current one or that session is already in a worktree it can use for the change. Without Orca, the skill works in the current session.
 
 ## Using `trafex:preview`
 
