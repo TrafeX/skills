@@ -1,6 +1,6 @@
 # Handoff to an Orca workspace
 
-In the Orca app, each change gets its own Orca workspace with its own agent session. That session does all of the work, from cleaning up to the PR; this one only hands off.
+In the Orca app, this session either keeps the change or hands it off to a new Orca workspace with its own agent session; section 1 decides. After a handoff, that session does all of the work, from cleaning up to the PR.
 
 `<orca>` is the value of `ORCA_CLI_COMMAND`. When only `ORCA_TERMINAL_HANDLE` is set, it is `orca-dev` if `ORCA_DEV_REPO_ROOT` is set too, otherwise `orca`. `<remote>`, `<base>` and the current worktree are as in [SKILL.md](SKILL.md) step 1.
 
