@@ -43,6 +43,8 @@ The skill reads the repo's `docs/agents/implement.md` for everything that differ
 
 It also expects `docs/agents/issue-tracker.md`, as Matt Pocock's skills do (`/setup-matt-pocock-skills` writes it).
 
+In a session inside the [Orca](https://github.com/stablyai/orca) app, the skill hands the change to a new Orca workspace with its own agent session, unless you ask it to work in the current one. Without Orca, nothing changes.
+
 ## Using `trafex:preview`
 
 Needs Tailscale on the laptop and on the phone (same account), with "HTTPS Certificates" turned on at https://login.tailscale.com/admin/dns, once `sudo tailscale set --operator=$USER` so `tailscale serve` runs without root, and Shields Up off on the laptop (`tailscale set --shields-up=false`), since it also blocks `tailscale serve`. Previews get a port from the repo's pool (default 4000–4999), and route *i* of a preview listens locally on that port + 1000·*i*; a tailnet policy only has to let the phone reach the laptop on the pool's ports. Per repo, `docs/agents/preview.md` says how to run the app; the format is in `plugins/trafex/skills/preview/SKILL.md`, and the skill proposes the file when it is missing.
