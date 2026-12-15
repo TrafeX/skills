@@ -13,6 +13,8 @@ One way of working for every change to a repo. It chains Matt Pocock's skills, v
 
 **Project settings.** Everything that differs per repo lives in the repo's `docs/agents/implement.md`; this skill calls it _the settings_. Read it before step 1. When it is missing, see [SETTINGS.md](SETTINGS.md).
 
+**Orca.** When `ORCA_CLI_COMMAND` or `ORCA_TERMINAL_HANDLE` is set in the environment, the session runs in the Orca app: follow [ORCA.md](ORCA.md) before step 1 and before proposing missing settings. It may hand the whole change to a new Orca workspace, and then this session stops.
+
 **Vocabulary.** When the repo has a glossary (the settings name it), use its terms in everything you write, and follow the vocabulary notes in the settings. "Spec" and "ticket" here are issues in the repo's issue tracker, as in the upstream skills. The way of working itself adds no terms to the glossary.
 
 ## 1. Clean up merged worktrees
