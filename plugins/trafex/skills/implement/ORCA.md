@@ -24,7 +24,7 @@ When the settings file is missing, take `<remote>` and `<base>` from `git remote
    ```markdown
    /trafex:implement <the developer's request, word for word>
 
-   Handed off from another Orca session: do the work in this session.
+   Handed off from another Orca session: do the work in this session. If `/trafex:implement` is not available here, read <absolute path of this skill's SKILL.md> and follow it.
 
    <what the conversation already settled: the issue, decisions, and absolute paths of files and screenshots>
    ```
