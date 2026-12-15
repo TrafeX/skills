@@ -14,7 +14,7 @@ Stay in this session, and go on with the skill as usual, when one of these holds
 
 Otherwise, hand off.
 
-When the settings file is missing, take `<remote>` and `<base>` for this check from `git remote -v` and the remote's default branch, without asking; the new session proposes the settings.
+When the settings file is missing, take `<remote>` and `<base>` from `git remote -v` and the remote's default branch, without asking; the new session proposes the settings.
 
 ## 2. Hand off
 
@@ -36,7 +36,7 @@ When the settings file is missing, take `<remote>` and `<base>` for this check f
    <orca> worktree create --name <slug> --branch <branch> --base-branch <remote>/<base> --no-parent --agent claude --activate --prompt "$(cat <prompt-file>)" --json
    ```
 
-   `--agent` is the agent this session runs on: `claude` for Claude Code, otherwise its id from `<orca> agent installed --json`. Without settings, leave out `--base-branch`; Orca then uses the repo's default base.
+   `--agent` is the agent this session runs on: `claude` for Claude Code, otherwise its id from `<orca> agent installed --json`.
 
 The handoff succeeded when the reply names the new worktree and `result.launch.prompt.outcome` is `journaled` or `handed-to-terminal`. Tell the developer the workspace's name and branch and that the work continues there, then stop: this session's part of the change is done.
 
