@@ -6,6 +6,8 @@ In the Orca app, this session either keeps the change or hands it off to a new O
 
 ## 1. Decide
 
+When this session already handed this change off, point the developer to that workspace instead of handing off again. When they explicitly want the work here, first have them confirm that the other session has stopped.
+
 Stay in this session, and go on with the skill as usual, when one of these holds:
 
 - the developer asked to work in this session;
