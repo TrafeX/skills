@@ -44,11 +44,13 @@ The handoff succeeded when the reply names the new worktree and `result.launch.p
 
 Report the error. Two sessions must never work on the same change, so first settle whether one was started:
 
-1. When the reply was lost and the error gives an `operationId`, run the exact same command once more with `--retry-launch <operationId>` added. That replays the launch; a second `worktree create` without it could start a second session. Judge its reply as in step 2.
-2. Otherwise, or when the replay does not settle it, look for the workspace: `<orca> worktree show --worktree branch:<branch> --json`. When it exists, look for an agent in it with `<orca> agent list --worktree branch:<branch> --json` and `<orca> terminal list --worktree branch:<branch> --json`; a terminal agent that just started may show only in the second.
+1. When the command could not start or connect (no CLI, Orca not running), nothing was sent: there is no workspace.
+2. When the reply was lost (a timeout or dropped connection) and the error gives an `operationId`, run the exact same command once more with `--retry-launch <operationId>` added. That replays the launch; a second `worktree create` without it could start a second session. Judge its reply as in section 2.
+3. Otherwise, or when the replay does not settle it, look for `<branch>` with `git worktree list` and `git branch --list <branch>`. When Orca refused the command and neither shows it, there is no workspace. After a lost reply the create may still be running, so a missing branch proves nothing: look again after a minute, and when it is still missing the outcome is unclear.
+4. When the workspace exists, look for an agent in it with `<orca> agent list --worktree branch:<branch> --json` and `<orca> terminal list --worktree branch:<branch> --json`; a terminal agent that just started may show only in the second.
 
 Then:
 
 - **No workspace, or a workspace without an agent:** go on with the skill in this session, with a fresh worktree in [SKILL.md](SKILL.md) step 2. Name a leftover workspace to the developer, leave it in place, and pick another branch name, since it holds `<branch>`.
 - **An agent runs there:** the change is that session's. Tell the developer where it is, and, when the prompt was not confirmed as delivered, give them the prompt's text to paste if it is missing there. Then stop.
-- **Still unclear:** for example because Orca does not answer. Ask the developer whether a session runs in the new workspace before doing anything else.
+- **Still unclear:** the workspace exists but Orca does not show whether an agent runs in it, or a lost create may still be running. Ask the developer whether a session runs there before doing anything else.
